@@ -16526,21 +16526,25 @@ function usePointForRfDeconflicter(siteId) {
 // native alert(). Dialogs are queued, so an alert raised while a confirm is
 // open waits its turn instead of replacing it.
 let _themedConfirmResolver = null;
-let _themedDialogQueue = Promise.resolve();
-function _showThemedDialog(message, { title, confirmText, cancelText, showCancel }) {
-  const run = () => new Promise(resolve => {
-    document.getElementById('themedConfirmTitle').textContent = title;
-    document.getElementById('themedConfirmMessage').textContent = String(message ?? '');
-    document.getElementById('themedConfirmOkBtn').textContent = confirmText;
-    const cancel = document.getElementById('themedConfirmCancelBtn');
-    cancel.textContent = cancelText;
-    cancel.style.display = showCancel ? '' : 'none';
-    document.getElementById('themedConfirmOverlay').classList.add('open');
-    _themedConfirmResolver = resolve;
+const _themedDialogQueue = [];
+function _openThemedDialog({ message, title, confirmText, cancelText, showCancel, resolve }) {
+  document.getElementById('themedConfirmTitle').textContent = title;
+  document.getElementById('themedConfirmMessage').textContent = String(message ?? '');
+  const ok = document.getElementById('themedConfirmOkBtn');
+  ok.textContent = confirmText;
+  ok.className = showCancel ? 'btn-danger' : 'btn-primary'; // red only for confirms, which guard destructive actions
+  const cancel = document.getElementById('themedConfirmCancelBtn');
+  cancel.textContent = cancelText;
+  cancel.style.display = showCancel ? '' : 'none';
+  document.getElementById('themedConfirmOverlay').classList.add('open');
+  _themedConfirmResolver = resolve;
+}
+function _showThemedDialog(message, opts) {
+  return new Promise(resolve => {
+    const d = { message, ...opts, resolve };
+    if (_themedConfirmResolver) _themedDialogQueue.push(d); // one is open: wait
+    else _openThemedDialog(d);                             // open now, synchronously
   });
-  const p = _themedDialogQueue.then(run);
-  _themedDialogQueue = p.catch(() => {});
-  return p;
 }
 function themedConfirm(message, { title = 'Confirm', confirmText = 'Confirm', cancelText = 'Cancel' } = {}) {
   return _showThemedDialog(message, { title, confirmText, cancelText, showCancel: true });
@@ -16551,6 +16555,7 @@ function themedAlert(message, { title = 'Notice', okText = 'OK' } = {}) {
 function _themedConfirmResolve(result) {
   document.getElementById('themedConfirmOverlay').classList.remove('open');
   if (_themedConfirmResolver) { const r = _themedConfirmResolver; _themedConfirmResolver = null; r(result); }
+  if (_themedDialogQueue.length) _openThemedDialog(_themedDialogQueue.shift());
 }
 
 function openReportPrintWindow(title, bodyHtml, subtitle = '', filterDesc = '') {
@@ -29656,7 +29661,9 @@ if ('serviceWorker' in navigator) {
 </div>
 
 <!-- ── THEMED CONFIRM MODAL ── -->
-<div class="modal-overlay" id="themedConfirmOverlay">
+<!-- Sits above every other layer (login screen, Big Board, other modals) so a
+     dialog raised from anywhere is always visible and answerable. -->
+<div class="modal-overlay" id="themedConfirmOverlay" style="z-index:20000;">
   <div class="modal" style="max-width:420px;">
     <div class="modal-header">
       <div class="modal-title" id="themedConfirmTitle">Confirm</div>
