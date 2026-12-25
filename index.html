@@ -10523,6 +10523,9 @@ async function doLogout() {
   if (currentUser) {
     await logEvent('auth', 'Sign Out', `${currentUser.name} signed out`, { role: currentUser.role });
   }
+  // Drop realtime subscriptions before the session goes away, so nothing
+  // keeps listening (or re-subscribes twice on the next sign-in).
+  try { await sb.removeAllChannels(); } catch(e) { console.warn('removeAllChannels:', e.message); }
   await sb.auth.signOut();
   currentUser = null;
   exitAppShell();
@@ -10544,6 +10547,10 @@ async function doLogout() {
   document.getElementById('loginScreen').classList.remove('hidden');
   const landing = document.getElementById('landingScreen');
   if (landing) landing.style.display = 'none';
+  // Timers, loaded data and module state all live in this page. A reload is
+  // the only reliable way to guarantee the next person who signs in on this
+  // tab never sees the previous user's or agency's data.
+  window.location.reload();
 }
 
 // ── POST-LOGIN UI UPDATE ──
@@ -13818,8 +13825,21 @@ function renderReleaseNotes() {
   `).join('');
 }
 
+// Escape a value for HTML text or a quoted attribute. Quotes are escaped
+// too, so the result is safe inside value="…", title="…", data-*="…".
 function escHtml(str) {
-  return (str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return ((str || str === 0) ? String(str) : '')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// A value passed as a string argument inside an inline handler, e.g.
+//   onclick="deleteThing(${t.id}, ${jsArg(t.name)})"
+// Produces a complete, quoted JS string literal that is also HTML-attribute
+// safe, so names like O'Brien or "Ops" "1" can't break the handler or inject
+// script. Do not wrap it in quotes yourself.
+function jsArg(v) {
+  return escHtml(JSON.stringify(String(v ?? '')));
 }
 
 // Shared CSV-download helper — every export*CSV function builds a header
@@ -14651,8 +14671,8 @@ async function renderAdminUsers() {
         ${u.can_view_resources||u.role==='admin'?`<span style="font-family:var(--font-data);font-size:12px;color:var(--text-dim);">🚒</span>`:''}
         <button class="btn-secondary" style="font-size:14px;padding:3px 10px;" onclick="openAdminUserForm('${u.id}')">Edit</button>
         ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;" onclick="adminSendPasswordReset('${u.id}')">Reset PW</button>` : ''}
-        ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;" onclick="adminSetPasswordDirect('${u.id}','${escHtml(u.name||'')}')">Set PW</button>` : ''}
-        ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;color:var(--status-reserved);" onclick="adminForceSignOut('${u.id}','${escHtml(u.name||'')}')">Sign Out</button>` : ''}
+        ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;" onclick="adminSetPasswordDirect('${u.id}',${jsArg(u.name||'')})">Set PW</button>` : ''}
+        ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;color:var(--status-reserved);" onclick="adminForceSignOut('${u.id}',${jsArg(u.name||'')})">Sign Out</button>` : ''}
         ${!isMe ? `<button class="btn-secondary" style="font-size:14px;padding:3px 10px;color:${u.active!==false?'var(--status-reserved)':'var(--status-available)'};" onclick="adminToggleUserActive('${u.id}')">${u.active!==false?'Disable':'Enable'}</button>` : ''}
         ${!isMe ? `<button class="btn-danger" style="font-size:14px;padding:3px 10px;" onclick="adminDeleteUser('${u.id}')">Remove</button>` : ''}
       </div>
@@ -18254,13 +18274,48 @@ function ptInputToISO(localStr) {
   return new Date(Date.UTC(yyyy, mm-1, dd, hh + offset, min)).toISOString();
 }
 
-// Auto-activate/release channels based on schedules — called on init and every minute
+// Auto-activate/release channels based on schedules — called on init and every minute.
+//
+// This runs in every open client, so each write is conditional on the
+// channel still having the status we saw (.eq('status', …)) and we only
+// log/notify when our update actually changed a row. That way N open tabs
+// produce one write and one log entry, not N.
+//
+// Expiry has no write to make, so it is tracked per page load: reservations
+// that had already ended before this page loaded are never re-announced, and
+// the set survives the realtime reload of `reservations` (which rebuilds every
+// reservation object and would otherwise drop a per-object flag).
+const _expiryAnnounced = new Set();
+let _expirySeeded = false;
+const EXPIRY_ANNOUNCE_WINDOW_MS = 5 * 60 * 1000;
+
+function _scheduledChannelUpdate(ch, fromStatus, patch, onChanged) {
+  sb.from('channels')
+    .update({ ...patch, updated_by: 'Schedule', updated_at: new Date().toISOString() })
+    .eq('id', ch.id)
+    .eq('status', fromStatus)
+    .select('id')
+    .then(({ data, error }) => {
+      if (!error && data && data.length) onChanged();
+    });
+}
+
 function applyScheduledReservations() {
   const now = Date.now();
+
+  if (!_expirySeeded && reservations.length) {
+    reservations.forEach(r => {
+      if (new Date(r.end).getTime() <= now) _expiryAnnounced.add(r.id);
+    });
+    _expirySeeded = true;
+  }
 
   reservations.forEach(r => {
     const start = new Date(r.start).getTime();
     const end   = new Date(r.end).getTime();
+    const ended = end <= now;
+    const announceExpiry = ended && !_expiryAnnounced.has(r.id) && (now - end) < EXPIRY_ANNOUNCE_WINDOW_MS;
+    if (ended) _expiryAnnounced.add(r.id);
 
     (r.channelIds || (r.channelId ? [r.channelId] : [])).forEach(chId => {
       const ch = channels.find(c => c.id == chId);
@@ -18268,46 +18323,35 @@ function applyScheduledReservations() {
 
       // ── Activation: reservation window just started, channel was sitting Available ──
       if (start <= now && end > now && ch.status === 'available') {
-        sb.from('channels').update({
-          status:     'reserved',
-          active_for: r.title,
-          agency:     r.agency || ch.agency,
-          updated_by: 'Schedule',
-          updated_at: new Date().toISOString()
-        }).eq('id', ch.id).then(({ error }) => {
-          if (!error) {
+        _scheduledChannelUpdate(ch, 'available',
+          { status: 'reserved', active_for: r.title, agency: r.agency || ch.agency },
+          () => {
             logEvent('reservation', 'Activated',
               `"${r.title}" started — ${ch.designator} set to Reserved`,
               { channel: ch.designator, requestor: r.requestor, agency: r.agency,
                 coml: r.coml, city: r.city, start: r.start, end: r.end });
             pushNotification('reserved', `⏰ Reservation started: ${ch.designator} — ${r.title}`);
-          }
-        });
+          });
       }
 
       // ── In Use: reservation window is currently underway and the channel was
-      //    pre-planned (Reserved) ahead of time — flip it to In Use automatically ──
-      if (start <= now && end > now && ch.status === 'reserved') {
-        sb.from('channels').update({
-          status:     'active',
-          active_for: r.title,
-          agency:     r.agency || ch.agency,
-          updated_by: 'Schedule',
-          updated_at: new Date().toISOString()
-        }).eq('id', ch.id).then(({ error }) => {
-          if (!error) {
+      //    pre-planned (Reserved) for THIS reservation — flip it to In Use.
+      //    A channel reserved for something else is left alone. ──
+      if (start <= now && end > now && ch.status === 'reserved'
+          && (!ch.activeFor || ch.activeFor === r.title)) {
+        _scheduledChannelUpdate(ch, 'reserved',
+          { status: 'active', active_for: r.title, agency: r.agency || ch.agency },
+          () => {
             logEvent('reservation', 'In Use',
               `"${r.title}" is now underway — ${ch.designator} set to In Use`,
               { channel: ch.designator, requestor: r.requestor, agency: r.agency,
                 coml: r.coml, city: r.city, start: r.start, end: r.end });
             pushNotification('active', `🟢 Now in use: ${ch.designator} — ${r.title}`);
-          }
-        });
+          });
       }
 
       // ── Expiry: reservation window just ended, flag it once ──
-      if (end <= now && !r._expiredLogged) {
-        r._expiredLogged = true;
+      if (announceExpiry) {
         logEvent('reservation', 'Expired',
           `"${r.title}" window ended — ${ch.designator} may need release`,
           { channel: ch.designator, requestor: r.requestor, agency: r.agency, end: r.end });
@@ -19404,12 +19448,18 @@ async function testViewerLogin() {
     return;
   }
   if (status) { status.textContent = 'Testing…'; status.style.color='var(--text-dim)'; }
-  const { data, error } = await sb.auth.signInWithPassword({ email: creds.email, password: creds.pass });
+  // Use a throwaway client that never stores its session. Signing in on the
+  // shared `sb` client would replace the admin's own session, and the
+  // follow-up signOut() would then log the admin out.
+  const testClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'warden_viewer_test' },
+  });
+  const { data, error } = await testClient.auth.signInWithPassword({ email: creds.email, password: creds.pass });
   if (error || !data?.user) {
     if (status) { status.textContent = '✗ Login failed — check credentials.'; status.style.color='var(--status-active)'; }
   } else {
-    // Sign back out immediately — this was just a test
-    await sb.auth.signOut();
+    // End only the test session; scope 'local' leaves every other session alone.
+    try { await testClient.auth.signOut({ scope: 'local' }); } catch(e) { /* test session is discarded anyway */ }
     if (status) { status.textContent = '✓ Viewer login works correctly.'; status.style.color='var(--status-available)'; }
   }
 }
@@ -19801,12 +19851,12 @@ function renderRadioStatusList() {
     ? radioStatuses.map(s => `
         <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);">
           <input type="color" value="${s.color}" style="width:22px;height:22px;padding:0;border:none;flex-shrink:0;cursor:pointer;" onchange="updateRadioStatusColor(${s.id ?? 'null'},'${s.key}',this.value)">
-          <span style="flex:1;font-family:var(--font-data);font-size:14px;color:var(--text-primary);cursor:pointer;" onclick="renameRadioStatus(${s.id ?? 'null'},'${s.key}','${escHtml(s.label).replace(/'/g,"\\'")}')" title="Click to rename">${escHtml(s.label)}</span>
+          <span style="flex:1;font-family:var(--font-data);font-size:14px;color:var(--text-primary);cursor:pointer;" onclick="renameRadioStatus(${s.id ?? 'null'},'${s.key}',${jsArg(s.label)})" title="Click to rename">${escHtml(s.label)}</span>
           <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-dim);cursor:pointer;flex-shrink:0;" title="Counted as unavailable in Reports, Data Health, and Overview">
             <input type="checkbox" ${s.is_unavailable?'checked':''} onchange="toggleRadioStatusUnavailable(${s.id ?? 'null'}, this.checked)" style="width:14px;height:14px;">Unavailable
           </label>
           <span style="font-family:var(--font-data);font-size:12px;color:var(--text-dim);">${escHtml(s.key)}</span>
-          <button onclick="deleteRadioStatus(${s.id ?? 'null'},'${s.key}','${escHtml(s.label).replace(/'/g,"\\'")}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;flex-shrink:0;" title="Delete">✕</button>
+          <button onclick="deleteRadioStatus(${s.id ?? 'null'},'${s.key}',${jsArg(s.label)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;flex-shrink:0;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No statuses yet.</div>';
 }
@@ -19903,9 +19953,9 @@ function renderRadioSystemList() {
   el.innerHTML = radioSystems.length
     ? radioSystems.map(s => `
         <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);">
-          <span style="flex:1;font-family:var(--font-data);font-size:14px;color:var(--text-primary);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="renameRadioSystem(${s.id},'${escHtml(s.label).replace(/'/g,"\\'")}')" title="Click to rename">${escHtml(s.label)}</span>
-          <span style="font-family:var(--font-data);font-size:14px;color:var(--text-dim);cursor:pointer;min-width:70px;text-align:right;flex-shrink:0;" onclick="editRadioSystemCode(${s.id},'${escHtml(s.default_code||'').replace(/'/g,"\\'")}')" title="Click to edit code">${escHtml(s.default_code||'')}</span>
-          <button onclick="deleteRadioSystem(${s.id},'${escHtml(s.label).replace(/'/g,"\\'")}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 2px;flex-shrink:0;" title="Delete">✕</button>
+          <span style="flex:1;font-family:var(--font-data);font-size:14px;color:var(--text-primary);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="renameRadioSystem(${s.id},${jsArg(s.label)})" title="Click to rename">${escHtml(s.label)}</span>
+          <span style="font-family:var(--font-data);font-size:14px;color:var(--text-dim);cursor:pointer;min-width:70px;text-align:right;flex-shrink:0;" onclick="editRadioSystemCode(${s.id},${jsArg(s.default_code||'')})" title="Click to edit code">${escHtml(s.default_code||'')}</span>
+          <button onclick="deleteRadioSystem(${s.id},${jsArg(s.label)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 2px;flex-shrink:0;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No systems yet — add one below.</div>';
 
@@ -22004,7 +22054,7 @@ function renderRidManager() {
       // assign it; a reserved row offers to release it back to free.
       let clickHandler = '';
       if (r.radio) clickHandler = `onclick="openInventoryModal('${r.radio.id}')"`;
-      else if (r.state === 'free') clickHandler = `onclick="ridAssignToInventory('${r.idStr}', '${r.system}')"`;
+      else if (r.state === 'free') clickHandler = `onclick="ridAssignToInventory('${r.idStr}', ${jsArg(r.system)})"`;
       else if (r.state === 'reserved') clickHandler = `onclick="releaseRidReservation('${r.reservation.id}')"`;
       const assignmentCol = r.state === 'reserved' ? (r.reservation.note || 'Reserved') : (r.assignment || '—');
       const serialCol     = r.state === 'reserved' ? `by ${r.reservation.reserved_by || 'unknown'}` : (r.serial || '—');
@@ -23273,7 +23323,7 @@ function renderSignoutAccessoryList() {
     ? signoutAccessories.map(a => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);">${escHtml(a.name)}</span>
-          <button onclick="deleteSignoutAccessory(${a.id ?? 'null'},'${escHtml(a.name).replace(/'/g,"\\'")}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+          <button onclick="deleteSignoutAccessory(${a.id ?? 'null'},${jsArg(a.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No accessories yet.</div>';
 }
@@ -23305,7 +23355,7 @@ function renderRidCustomSystemList() {
     ? ridCustomSystems.map(s => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);">${escHtml(s.name)}</span>
-          <button onclick="deleteRidCustomSystem(${s.id},'${escHtml(s.name).replace(/'/g,"\\'")}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+          <button onclick="deleteRidCustomSystem(${s.id},${jsArg(s.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No specialty systems yet.</div>';
 }
@@ -24117,7 +24167,7 @@ async function renderTroZoneList() {
         <button onclick="moveTroZone('${z.id}','down')" style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:10px;padding:0;line-height:1;" ${i===items.length-1?'disabled':''}>▼</button>
       </div>
       <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);flex:1;">${escHtml(z.name)}</span>
-      <button onclick="deleteTroZone('${z.id}','${escHtml(z.name)}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+      <button onclick="deleteTroZone('${z.id}',${jsArg(z.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
     </div>`).join('');
 }
 
@@ -24201,7 +24251,7 @@ async function renderRadioModelList() {
     ? items.map(m => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);">${escHtml(m.name)}</span>
-          <button onclick="deleteRadioModel(${m.id},'${escHtml(m.name)}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+          <button onclick="deleteRadioModel(${m.id},${jsArg(m.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No models yet.</div>';
 }
@@ -24234,7 +24284,7 @@ async function renderRadioBandList() {
     ? items.map(b => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);">${escHtml(b.name)}</span>
-          <button onclick="deleteRadioBand(${b.id},'${escHtml(b.name)}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+          <button onclick="deleteRadioBand(${b.id},${jsArg(b.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No bands yet.</div>';
 }
@@ -24267,7 +24317,7 @@ async function renderChannelFunctionList() {
     ? items.map(f => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--font-data);font-size:14px;color:var(--text-primary);">${escHtml(f.name)}</span>
-          <button onclick="deleteChannelFunction(${f.id},'${escHtml(f.name)}')" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
+          <button onclick="deleteChannelFunction(${f.id},${jsArg(f.name)})" style="background:none;border:none;color:var(--status-active);cursor:pointer;font-size:16px;padding:0 4px;" title="Delete">✕</button>
         </div>`).join('')
     : '<div style="color:var(--text-dim);font-size:14px;">No functions yet — using built-in defaults until the first one is added.</div>';
 }
