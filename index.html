@@ -22,8 +22,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
 
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<!-- Third-party libraries are pinned to exact versions with integrity hashes,
+     so an upstream release or a tampered CDN file can't change the app. -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin=""/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=Manrope:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 
@@ -7000,11 +7002,11 @@
 </div>
 
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
 <script>
-// Fallback: if jsdelivr failed, try unpkg
+// Fallback: if jsdelivr failed, try unpkg (same pinned file, same hash)
 if (typeof supabase === 'undefined') {
-  document.write('<script src="https://unpkg.com/@supabase/supabase-js@2"><\/script>');
+  document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"><\/script>');
 }
 </script>
 <script>
@@ -7053,32 +7055,6 @@ if (typeof supabase === 'undefined') {
 </script>
 <script src="rf-terrain-math.js"></script>
 <script>
-// ── SERVICE WORKER CACHE-BUST ──
-// Forces any cached stale build to be discarded immediately.
-// Runs synchronously before anything else so a bad cached version
-// never gets to define (or fail to define) doLogin or any other function.
-(function() {
-  if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.getRegistrations().then(function(registrations) {
-    if (!registrations.length) return;
-    var unregistered = false;
-    registrations.forEach(function(reg) {
-      // Check if the SW is controlling a stale cache by pinging it
-      reg.update();
-      // If a waiting worker exists, activate it immediately
-      if (reg.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        unregistered = true;
-      }
-    });
-    // Listen for controller change (new SW took over) and reload once
-    if (unregistered) {
-      navigator.serviceWorker.addEventListener('controllerchange', function() {
-        window.location.reload();
-      }, { once: true });
-    }
-  });
-})();
 // ─────────────────────────────────────────────
 const SUPABASE_URL  = 'https://zjnhwmkkjgogtyidzrjm.supabase.co';
 const BUILD_VERSION = '20261030-153923'; // injected at deploy time
@@ -7090,14 +7066,29 @@ const BUILD_VERSION = '20261030-153923'; // injected at deploy time
   const CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes
   const PAGE_URL = location.href.split('?')[0].split('#')[0];
 
-  function doCheck() {
-    fetch(PAGE_URL + '?_cb=' + Date.now(), { cache: 'no-store' })
+  // Cheap check first: a HEAD request returns only headers, so every open
+  // tab isn't downloading the whole 1.5 MB page every 5 minutes. When the
+  // page's ETag / Last-Modified changes, fetch it once to confirm the
+  // BUILD_VERSION really differs. If the host sends neither header, fall
+  // back to the full fetch.
+  let lastStamp = null;
+  function fullCheck() {
+    return fetch(PAGE_URL + '?_cb=' + Date.now(), { cache: 'no-store' })
       .then(r => r.text())
       .then(html => {
         const m = html.match(/const BUILD_VERSION = '([^']+)'/);
         if (!m) return;
         const liveBuild = m[1];
         if (liveBuild !== BUILD_VERSION) showUpdateBanner(liveBuild);
+      });
+  }
+  function doCheck() {
+    fetch(PAGE_URL, { method: 'HEAD', cache: 'no-store' })
+      .then(r => {
+        const stamp = r.headers.get('etag') || r.headers.get('last-modified');
+        if (!stamp) return fullCheck();
+        if (lastStamp === null) { lastStamp = stamp; return fullCheck(); }
+        if (stamp !== lastStamp) { lastStamp = stamp; return fullCheck(); }
       })
       .catch(() => {}); // network errors are silently ignored
   }
@@ -18259,19 +18250,27 @@ async function deleteReservation(id) {
   renderSchedule();
 }
 
-// Convert a datetime-local input value (YYYY-MM-DDTHH:MM, interpreted as PT) to UTC ISO string
+// Convert a datetime-local input value (YYYY-MM-DDTHH:MM, interpreted as PT) to UTC ISO string.
+// The PT offset has to be taken at the resulting instant, not at the wall-clock
+// time read as UTC; otherwise times entered in the hours around a DST change
+// come out an hour off. Two passes settle it on both sides of the change.
+function _ptOffsetMinutes(utcMs) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(new Date(utcMs));
+  const get = t => Number(parts.find(p => p.type === t).value);
+  const asUTC = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
+  return Math.round((utcMs - asUTC) / 60000); // 420 in PDT, 480 in PST
+}
 function ptInputToISO(localStr) {
-  // Create a date from the local string, then get UTC by treating it as PT
-  // We format it as if it were local and convert via the PT timezone offset
   const [datePart, timePart] = localStr.split('T');
   const [yyyy, mm, dd] = datePart.split('-').map(Number);
   const [hh, min]      = timePart.split(':').map(Number);
-  // Use Intl to get offset for this exact moment in PT
-  const probe   = new Date(Date.UTC(yyyy, mm-1, dd, hh, min));
-  const ptStr   = probe.toLocaleString('en-US', { timeZone:'America/Los_Angeles', timeZoneName:'short' });
-  const isDST   = ptStr.includes('PDT');
-  const offset  = isDST ? 7 : 8; // PDT = UTC-7, PST = UTC-8
-  return new Date(Date.UTC(yyyy, mm-1, dd, hh + offset, min)).toISOString();
+  const wall = Date.UTC(yyyy, mm-1, dd, hh, min);
+  let utc = wall + _ptOffsetMinutes(wall) * 60000;
+  utc = wall + _ptOffsetMinutes(utc) * 60000;
+  return new Date(utc).toISOString();
 }
 
 // Auto-activate/release channels based on schedules — called on init and every minute.
@@ -27497,7 +27496,11 @@ init();
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').then(reg => {
-      // When a new SW installs and waits, tell it to take over immediately
+      // A worker left waiting from an earlier visit takes over right away…
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      // …and so does any new worker that installs while the page is open.
       reg.addEventListener('updatefound', () => {
         const newWorker = reg.installing;
         if (!newWorker) return;
@@ -27511,7 +27514,8 @@ if ('serviceWorker' in navigator) {
       console.warn('Service worker registration failed (app still works normally):', err.message);
     });
 
-    // When the SW controller changes (new version activated), reload once to get fresh files
+    // When the SW controller changes (new version activated), reload once to
+    // get fresh files. This is the only controllerchange listener in the app.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       window.location.reload();
     }, { once: true });
