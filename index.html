@@ -7225,29 +7225,6 @@ function rowToChannel(row) {
   };
 }
 
-// Map app object → Supabase row
-function channelToRow(ch, userName) {
-  return {
-    designator:  ch.designator,
-    freq:        ch.freq,
-    rx_freq:     ch.rxFreq || ch.freq,
-    status:      ch.status,
-    band:        ch.band || detectBand(ch.freq || ''),
-    tone:        ch.tone,
-    rx_tone:     ch.rxTone   || '',
-    tx_tone:     ch.txTone   || '',
-    bandwidth:   ch.bandwidth || 'W',
-    adm:         ch.adm       || 'A',
-    power:       ch.power     || '',
-    function:    ch.function,
-    agency:      ch.agency,
-    tro_assignment: ch.troAssignment || null,
-    notes:       ch.notes,
-    updated_by:  userName || '',
-    updated_at:  new Date().toISOString(),
-    agency_id:   agencyId(),
-  };
-}
 
 // ─────────────────────────────────────────────
 // DB LOADING
@@ -7546,16 +7523,10 @@ function setDbStatus(state, msg) {
 
 
 
+
 // ─────────────────────────────────────────────
 // CLOCK — Pacific Time
 // ─────────────────────────────────────────────
-function getPacificTime() {
-  // Use Intl to always get correct PST/PDT regardless of user's local timezone
-  const now = new Date();
-  const pacificStr = now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' });
-  return new Date(pacificStr);
-}
-
 function getPacificTimeStr(includeSeconds) {
   const now = new Date();
   const opts = {
@@ -7634,8 +7605,11 @@ async function logEvent(category, action, detail, extra = {}) {
 
   logActivityLocal(message);
 
+  // Non-critical: a failed audit write must never block the action itself,
+  // but it shouldn't vanish silently either. supabase-js reports most
+  // failures through `error` rather than by throwing, so check both.
   try {
-    await sb.from('activity_log').insert({
+    const { error } = await sb.from('activity_log').insert({
       message,
       category,
       action,
@@ -7645,7 +7619,8 @@ async function logEvent(category, action, detail, extra = {}) {
       extra:      Object.keys(extra).length ? JSON.stringify(extra) : null,
       agency_id:  agencyId(),
     });
-  } catch(e) { /* non-critical */ }
+    if (error) console.warn('logEvent: activity_log insert failed:', error.message);
+  } catch(e) { console.warn('logEvent:', e.message); }
 }
 
 // Legacy wrapper — keep all existing logActivity(text) calls working
@@ -7851,8 +7826,8 @@ async function runRFAnalyzer() {
   const antennaFtA = parseFloat(document.getElementById('rfa-a-antenna').value) || 10;
   const antennaFtB = parseFloat(document.getElementById('rfa-b-antenna').value) || 10;
 
-  if (!isFinite(aLat) || !isFinite(aLon)) { alert('Enter a valid location for Site A.'); return; }
-  if (!isFinite(bLat) || !isFinite(bLon)) { alert('Enter a valid location for Site B.'); return; }
+  if (!isFinite(aLat) || !isFinite(aLon)) { themedAlert('Enter a valid location for Site A.'); return; }
+  if (!isFinite(bLat) || !isFinite(bLon)) { themedAlert('Enter a valid location for Site B.'); return; }
 
   const band    = document.getElementById('rfa-band').value;
   const freqIn  = parseFloat(document.getElementById('rfa-freq').value);
@@ -8053,7 +8028,7 @@ async function loadRFAFromHistory(logId) {
     // Re-run full analysis so the map/chart/sample table regenerate against current channel data
     await runRFAnalyzer();
   } catch(e) {
-    alert('Could not load this analysis: ' + e.message);
+    themedAlert('Could not load this analysis: ' + e.message);
   }
 }
 
@@ -8434,7 +8409,7 @@ function rfaRenderSampleTable(profile, aElev, bElev, antennaFtA, antennaFtB, tot
 // RF DECONFLICTER — PDF EXPORT + INCIDENT LINKING
 // ─────────────────────────────────────────────
 function exportRFAReport() {
-  if (!rfaLastResult) { alert('Run an analysis first.'); return; }
+  if (!rfaLastResult) { themedAlert('Run an analysis first.'); return; }
   const r = rfaLastResult;
   const now = new Date();
   const dateStr = now.toLocaleDateString('en-US', { timeZone:'America/Los_Angeles', month:'2-digit', day:'2-digit', year:'numeric' });
@@ -8507,10 +8482,10 @@ function exportRFAReport() {
 }
 
 async function linkRFAResultToIncident() {
-  if (!rfaLastResult) { alert('Run an analysis first.'); return; }
+  if (!rfaLastResult) { themedAlert('Run an analysis first.'); return; }
   const sel = document.getElementById('rfa-link-incident');
   const incId = sel?.value;
-  if (!incId) { alert('Select an incident from the dropdown first.'); return; }
+  if (!incId) { themedAlert('Select an incident from the dropdown first.'); return; }
 
   const inc = incidents.find(i => String(i.id) === String(incId));
   if (!inc) return;
@@ -8529,10 +8504,10 @@ async function linkRFAResultToIncident() {
     created_at:  new Date().toISOString(),
     agency_id:   agencyId(),
   });
-  if (error) { alert('Linked locally, but failed to log to incident notes: ' + error.message); return; }
+  if (error) { themedAlert('Linked locally, but failed to log to incident notes: ' + error.message); return; }
 
   logEvent('incident', 'RF Analysis Linked', `${summary} — linked to ${inc.name}`, { incident: inc.name });
-  alert(`Linked to incident: ${inc.name}`);
+  themedAlert(`Linked to incident: ${inc.name}`);
 }
 
 
@@ -8771,7 +8746,7 @@ function renderAuditModal() {
 }
 
 function exportAuditCSV() {
-  if (!auditCache.length) { alert('No audit data to export. Open the audit trail first.'); return; }
+  if (!auditCache.length) { themedAlert('No audit data to export. Open the audit trail first.'); return; }
   const header = ['Timestamp (PT)','Channel','Action','Field','Old Value','New Value','Changed By','Note'];
   const rows = auditCache.map(r => [
     fmtAuditTS(r.created_at),
@@ -8956,19 +8931,6 @@ function updateBulkActionBar() {
   document.getElementById('chBulkCount').textContent = `${count} selected`;
 }
 
-async function applyBulkStatus(status) {
-  if (!bulkSelectedChannels.size) return;
-  if (!confirm(`Set ${bulkSelectedChannels.size} channel(s) to "${statusLabels[status]}"?`)) return;
-  const ids = [...bulkSelectedChannels];
-  const who = currentUser?.name || 'Unknown';
-  for (const id of ids) {
-    await sb.from('channels').update({ status, updated_by: who, updated_at: new Date().toISOString() }).eq('id', id);
-  }
-  logEvent('channel', 'Bulk Status Change', `${ids.length} channels → ${statusLabels[status]}`, { count: ids.length, status });
-  bulkSelectedChannels.clear();
-  await loadChannels();
-  renderChannels();
-}
 
 let bulkAssignResourceType = 'channel'; // tracks which bulk selection set the shared modal is currently operating on
 
@@ -8977,7 +8939,7 @@ function openBulkAssignIncident(resourceType) {
   bulkAssignResourceType = resourceType;
   const selection = resourceType === 'talkgroup' ? bulkSelectedTalkgroups : bulkSelectedChannels;
   if (!selection.size) return;
-  if (!incidents.length) { alert('No incidents exist yet. Create one first from the Incidents tab.'); return; }
+  if (!incidents.length) { themedAlert('No incidents exist yet. Create one first from the Incidents tab.'); return; }
   const sel = document.getElementById('bulkIncidentSelect');
   sel.innerHTML = incidents.map(i => `<option value="${i.id}">${escHtml(i.name)}${i.number ? ' — ' + escHtml(i.number) : ''}</option>`).join('');
   document.getElementById('bulkIncidentCount').textContent = selection.size;
@@ -9009,7 +8971,7 @@ async function confirmBulkAssignIncident() {
     updated_at: new Date().toISOString(),
   }).eq('id', incId);
 
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
 
   logEvent('incident', isTg ? 'Bulk Talkgroup Assignment' : 'Bulk Channel Assignment',
     `${selection.size} ${isTg ? 'talkgroups' : 'channels'} added to ${inc.name}`, { incident: inc.name });
@@ -9093,12 +9055,12 @@ async function confirmBulkEdit() {
   const troEnabled       = document.getElementById('bulkEdit-tro-enabled').checked;
 
   if (!statusEnabled && !activeForEnabled && !agencyEnabled && !functionEnabled && !troEnabled) {
-    alert('Check at least one field to apply.');
+    themedAlert('Check at least one field to apply.');
     return;
   }
 
   const statusVal    = document.querySelector('input[name="bulkEditStatus"]:checked')?.value;
-  if (statusEnabled && !statusVal) { alert('Select a status to apply.'); return; }
+  if (statusEnabled && !statusVal) { themedAlert('Select a status to apply.'); return; }
 
   const activeForVal = document.getElementById('bulkEdit-activefor').value.trim();
   const agencyVal    = document.getElementById('bulkEdit-agency').value.trim();
@@ -9115,7 +9077,7 @@ async function confirmBulkEdit() {
   if (agencyEnabled)   summary.push(`agency → "${agencyVal || 'cleared'}"`);
   if (troEnabled)      summary.push(`TRO → "${troVal || 'cleared'}"`);
 
-  if (!confirm(`Apply to ${ids.length} channel(s):\n${summary.join('\n')}?`)) return;
+  if (!(await themedConfirm(`Apply to ${ids.length} channel(s):\n${summary.join('\n')}?`))) return;
 
   for (const id of ids) {
     const patch = { updated_by: who, updated_at: now };
@@ -9277,7 +9239,7 @@ async function releaseChannel(id) {
   const { error } = await sb.from('channels').update({
     status: 'available', active_for: null, updated_by: who, updated_at: new Date().toISOString()
   }).eq('id', id);
-  if (error) { alert('Error releasing channel: ' + error.message); return; }
+  if (error) { themedAlert('Error releasing channel: ' + error.message); return; }
   await logChannelHistory({
     channelId: id, designator: ch.designator, action: 'released',
     field: 'Status', oldValue: statusLabels[old], newValue: 'Available', changedBy: who,
@@ -9315,7 +9277,7 @@ async function deleteChannel(id) {
     field: null, oldValue: `${ch.freq} MHz — ${statusLabels[ch.status]}`, newValue: null, changedBy: who,
   });
   const { error } = await sb.from('channels').delete().eq('id', id);
-  if (error) { alert('Error deleting channel: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting channel: ' + error.message); return; }
   logActivity(`<span class="log-ch">${ch.designator}</span> removed by ${who}`);
   selectedId = null;
   closeChannelDetailModal();
@@ -9393,7 +9355,7 @@ function closeAddModal() {
 async function saveChannel() {
   const designator = document.getElementById('f-designator').value.trim();
   const freq       = document.getElementById('f-freq').value.trim();
-  if (!designator || !freq) { alert('Channel Designator and Frequency are required.'); return; }
+  if (!designator || !freq) { themedAlert('Channel Designator and Frequency are required.'); return; }
 
   const who = currentUser ? currentUser.name : 'Unknown';
   const conflictCheck = document.getElementById('f-conflict-check')?.checked !== false;
@@ -9446,7 +9408,7 @@ async function saveChannel() {
 
   if (editingId) {
     const { error } = await sb.from('channels').update(row).eq('id', editingId);
-    if (error) { alert('Error saving channel: ' + error.message); return; }
+    if (error) { themedAlert('Error saving channel: ' + error.message); return; }
     // Diff against previous state for precise field-level history
     const prev = channels.find(c => c.id === editingId);
     const next = rowToChannel({ ...row, id: editingId });
@@ -9468,7 +9430,7 @@ async function saveChannel() {
   } else {
     // Insert without .select().single() — avoids RLS SELECT policy issues
     const { error: insertErr } = await sb.from('channels').insert(row);
-    if (insertErr) { alert('Error adding channel: ' + insertErr.message); return; }
+    if (insertErr) { themedAlert('Error adding channel: ' + insertErr.message); return; }
     // Fetch the new row by designator to get its ID for history logging
     try {
       const { data: newRows } = await sb.from('channels').select('id').eq('designator', designator).order('id', { ascending: false }).limit(1);
@@ -10150,10 +10112,10 @@ async function submitIcrRequest() {
     const tgConflicts  = talkgroupIds.length ? checkResourceConflicts(talkgroupIds, 'talkgroup', startISO, endISO, null, null).filter(c => c.severity === 'hard') : [];
     const conflicts = [...chConflicts, ...tgConflicts];
     if (conflicts.length) {
-      const proceed = confirm(
+      const proceed = (await themedConfirm(
         '⚠ Possible conflict detected:\n\n' + formatConflictMessages(conflicts).join('\n') +
         '\n\nYou can still submit — the COML will see this conflict when reviewing your request. Submit anyway?'
-      );
+      ));
       if (!proceed) { logConflictEvent('blocked', 'Internal Channel Request', conflicts); return; }
       logConflictEvent('overridden', 'Internal Channel Request', conflicts);
     }
@@ -10183,7 +10145,7 @@ async function submitIcrRequest() {
   logEvent('reservation', 'Channel Request Submitted', `${title} — ${currentUser?.name}`, { title });
   closeIcrForm();
   await loadInternalChannelRequests();
-  alert('Request submitted. You\'ll be notified once a COML reviews it.');
+  themedAlert('Request submitted. You\'ll be notified once a COML reviews it.');
 }
 
 function openIcrQueue() {
@@ -11074,7 +11036,7 @@ async function toggleUserActive(userId) {
   if (!u) return;
   const newState = u.active === false ? true : false;
   const { error } = await sb.from('profiles').update({ active: newState }).eq('id', userId);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`User <span class="log-ch">${u.name}</span> ${newState ? 'enabled' : 'disabled'} by ${currentUser.name}`);
   await loadAllProfiles();
   renderUserTable();
@@ -11085,7 +11047,7 @@ async function deleteUser(userId) {
   if (!u) return;
   if (!(await themedConfirm(`Remove user "${u.name}"? This deletes their profile. Their Supabase auth account will need to be removed separately in the Supabase dashboard.`))) return;
   const { error } = await sb.from('profiles').delete().eq('id', userId);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`User <span class="log-ch">${u.name}</span> removed by ${currentUser.name}`);
   await loadAllProfiles();
   renderUserTable();
@@ -11218,7 +11180,7 @@ function setBigBoardLayout(key) {
 }
 
 function toggleJulyMode() {
-  if (currentUser?.role === 'viewer') { alert('View-only accounts cannot use July 4th Mode.'); return; }
+  if (currentUser?.role === 'viewer') { themedAlert('View-only accounts cannot use July 4th Mode.'); return; }
   bigBoardJulyMode = !bigBoardJulyMode;
   bigBoardQuickAssignId = null;
   renderBigBoard();
@@ -11304,7 +11266,7 @@ async function bigBoardQuickSetStatus(id, status) {
 
   const { error } = await sb.from('channels').update(patch).eq('id', id);
   if (error) {
-    alert('Error updating channel: ' + error.message);
+    themedAlert('Error updating channel: ' + error.message);
     await loadChannels(); renderBigBoard(); return;
   }
 
@@ -11380,7 +11342,7 @@ async function bigBoardQuickSaveActiveFor(id) {
 
   const { error } = await sb.from('channels').update(patch).eq('id', id);
   if (error) {
-    alert('Error saving: ' + error.message);
+    themedAlert('Error saving: ' + error.message);
     // Revert the optimistic update and reload
     await loadChannels();
     renderBigBoard();
@@ -12888,10 +12850,6 @@ function showToast(notif) {
   toastTimeout = setTimeout(() => { if (toast.parentElement) toast.remove(); }, 5000);
 }
 
-function markRead(id) {
-  const n = notifications.find(x => x.id === id);
-  if (n && !n.read) { n.read = true; notifUnread = Math.max(0, notifUnread - 1); }
-}
 
 // ── DETECT CHANNEL CHANGES FROM REALTIME ──
 function snapshotChannels() {
@@ -13440,8 +13398,8 @@ async function saveMorningReportConfig() {
   const aId = agencyId();
   const uId = currentUser?.id || null;
 
-  if (!aId) { alert('No agency context — cannot save report settings.'); return; }
-  if (enabled && !recipients) { alert('Enter at least one recipient email address.'); return; }
+  if (!aId) { themedAlert('No agency context — cannot save report settings.'); return; }
+  if (enabled && !recipients) { themedAlert('Enter at least one recipient email address.'); return; }
 
   const row = {
     agency_id:  aId,
@@ -13457,7 +13415,7 @@ async function saveMorningReportConfig() {
   const { error } = await sb.from('morning_report_settings')
     .upsert(row, { onConflict: 'agency_id,user_id' });
 
-  if (error) { alert('Error saving report settings: ' + error.message); return; }
+  if (error) { themedAlert('Error saving report settings: ' + error.message); return; }
 
   logEvent('system', 'Morning Report Settings Updated',
     `${scope === 'mine' ? 'Personal' : 'Agency default'} · ${enabled ? 'enabled' : 'disabled'} · ${time} PT`,
@@ -13749,15 +13707,6 @@ function switchSideTab(tab) {
   if (!sidePanelOpen) toggleSidePanel(tab);
 }
 
-// Open side panel to a specific tab from outside (e.g. selecting a channel)
-function openSidePanelToDetail() {
-  if (!sidePanelOpen || activeSideTab !== 'detail') {
-    sidePanelOpen = true;
-    document.querySelector('.layout').classList.add('panel-open');
-    document.getElementById('panelToggleBtn')?.classList.add('active');
-    switchSideTab('detail');
-  }
-}
 
 // ─────────────────────────────────────────────
 // RELEASE NOTES
@@ -13836,14 +13785,25 @@ function jsArg(v) {
 // Shared CSV-download helper — every export*CSV function builds a header
 // array + an array of row-value-arrays and hands them here, instead of
 // each one re-implementing quote-escaping and the Blob-download dance.
+//
+// Cells that start with = + - @ (or a tab/CR) are prefixed with an apostrophe
+// so Excel/Sheets show them as text instead of running them as formulas.
+// Plain numbers such as -118.24 are left alone.
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g,'""')}"`;
+}
 function downloadCSV(filename, header, rows) {
-  const csvRows = rows.map(row => row.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(','));
-  const csv = [header.join(','), ...csvRows].join('\n');
-  const a = Object.assign(document.createElement('a'), {
-    href: 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv),
-    download: filename,
-  });
+  const csvRows = rows.map(row => row.map(csvCell).join(','));
+  const csv = [header.map(csvCell).join(','), ...csvRows].join('\n');
+  // A Blob URL has no size limit, unlike a data: URL.
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a);
   a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 // ─────────────────────────────────────────────
@@ -13960,7 +13920,7 @@ function closeReleaseNoteEditor() {
 function saveReleaseNote() {
   const version = document.getElementById('rn-version').value.trim();
   const title   = document.getElementById('rn-title').value.trim();
-  if (!version || !title) { alert('Version and Title are required.'); return; }
+  if (!version || !title) { themedAlert('Version and Title are required.'); return; }
   const note = {
     id:      editingNoteId || 'rn' + Date.now(),
     version,
@@ -14543,13 +14503,13 @@ function renderAdminChannels() {
 }
 
 async function adminResetAllChannels() {
-  if (!confirm(`Reset ALL ${channels.length} channels to "Available" status? This will clear their current agency assignment and any in-use/reserved-for event name. Function/Purpose is left as-is, since it describes what the channel IS rather than what it's currently being used for.`)) return;
+  if (!(await themedConfirm(`Reset ALL ${channels.length} channels to "Available" status? This will clear their current agency assignment and any in-use/reserved-for event name. Function/Purpose is left as-is, since it describes what the channel IS rather than what it's currently being used for.`))) return;
   const who = currentUser?.name || 'Unknown';
   const { error } = await sb.from('channels').update({
     status: 'available', active_for: null, agency: '—',
     updated_by: who, updated_at: new Date().toISOString()
   }).neq('id', -1); // update all rows (no-op filter, required by Supabase for bulk updates)
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`All channels reset to Available by ${who}`);
   await loadChannels();
   renderAdminChannels();
@@ -14557,12 +14517,12 @@ async function adminResetAllChannels() {
 }
 
 async function adminDeleteAllChannels() {
-  if (!confirm(`⚠ PERMANENTLY DELETE all ${channels.length} channels? This cannot be undone.`)) return;
-  if (!confirm(`Are you absolutely sure? Type OK in the next prompt.`)) return;
+  if (!(await themedConfirm(`⚠ PERMANENTLY DELETE all ${channels.length} channels? This cannot be undone.`))) return;
+  if (!(await themedConfirm(`Are you absolutely sure? This permanently deletes every channel.`))) return;
   const confirm2 = prompt('Type DELETE to confirm:');
-  if (confirm2 !== 'DELETE') { alert('Cancelled.'); return; }
+  if (confirm2 !== 'DELETE') { themedAlert('Cancelled.'); return; }
   const { error } = await sb.from('channels').delete().neq('id', 0);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`All channels deleted by ${currentUser?.name || 'Unknown'}`);
   channels = [];
   renderAdminChannels();
@@ -14599,12 +14559,12 @@ function renderAdminTalkgroups() {
 }
 
 async function adminDeleteAllTalkgroups() {
-  if (!talkgroups.length) { alert('No talkgroups to delete.'); return; }
-  if (!confirm(`⚠ PERMANENTLY DELETE all ${talkgroups.length} talkgroups? This cannot be undone.`)) return;
+  if (!talkgroups.length) { themedAlert('No talkgroups to delete.'); return; }
+  if (!(await themedConfirm(`⚠ PERMANENTLY DELETE all ${talkgroups.length} talkgroups? This cannot be undone.`))) return;
   const confirm2 = prompt('Type DELETE to confirm:');
-  if (confirm2 !== 'DELETE') { alert('Cancelled.'); return; }
+  if (confirm2 !== 'DELETE') { themedAlert('Cancelled.'); return; }
   const { error } = await sb.from('talkgroups').delete().neq('id', 0);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`All talkgroups deleted by ${currentUser?.name || 'Unknown'}`);
   talkgroups = [];
   renderAdminTalkgroups();
@@ -14796,7 +14756,7 @@ async function adminToggleUserActive(id) {
   if (!u) return;
   const newState = u.active === false;
   const { error } = await sb.from('profiles').update({ active: newState }).eq('id', id);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`User <span class="log-ch">${u.name}</span> ${newState?'enabled':'disabled'} by ${currentUser?.name||'Admin'}`);
   await loadAllProfiles();
   renderAdminUsers();
@@ -14806,7 +14766,7 @@ async function adminDeleteUser(id) {
   const u = allProfiles.find(x => x.id === id);
   if (!u || !(await themedConfirm(`Remove user "${u.name}"? This deletes their profile but not their auth account.`))) return;
   const { error } = await sb.from('profiles').delete().eq('id', id);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logActivity(`User <span class="log-ch">${u.name}</span> removed by ${currentUser?.name||'Admin'}`);
   await loadAllProfiles();
   renderAdminUsers();
@@ -14818,7 +14778,7 @@ async function adminSendPasswordReset(id) {
 
   const email = u.email && u.email !== '—' ? u.email : null;
   if (!email) {
-    alert('No email on file for ' + u.name + '.\n\nAdd their email in Edit before sending a reset link.');
+    themedAlert('No email on file for ' + u.name + '.\n\nAdd their email in Edit before sending a reset link.');
     return;
   }
 
@@ -14851,7 +14811,7 @@ async function adminSendPasswordReset(id) {
     logEvent('auth', 'Password Reset Sent', u.name + ' — ' + email, { userId: id, name: u.name });
     pushNotification('available', '✅ Password reset email sent to ' + u.name + ' (' + email + ')');
   } catch(e) {
-    alert('Failed to send password reset: ' + e.message);
+    themedAlert('Failed to send password reset: ' + e.message);
   }
 }
 
@@ -14954,7 +14914,7 @@ async function adminSetPasswordDirect(id, name) {
 }
 
 async function adminForceSignOut(id, name) {
-  if (!confirm('Force sign out ' + name + '?\n\nThis invalidates their current session immediately. They will be signed out on all devices within a few minutes.')) return;
+  if (!(await themedConfirm('Force sign out ' + name + '?\n\nThis invalidates their current session immediately. They will be signed out on all devices within a few minutes.'))) return;
   try {
     const { error } = await sb.auth.admin.signOut(id);
     if (error) throw error;
@@ -14972,7 +14932,7 @@ async function adminForceSignOut(id, name) {
       logEvent('auth', 'Force Sign Out', name, { userId: id, by: currentUser&&currentUser.name });
       pushNotification('available', '✅ ' + name + ' session invalidated — they will be signed out shortly');
     } catch(e2) {
-      alert('Could not force sign out: ' + e2.message + '\n\nUse the Disable button instead to block access immediately.');
+      themedAlert('Could not force sign out: ' + e2.message + '\n\nUse the Disable button instead to block access immediately.');
     }
   }
 }
@@ -15102,7 +15062,7 @@ function renderSysLog() {
         const ex = JSON.parse(r.extra);
         const parts = Object.entries(ex)
           .filter(([k,v]) => v && v !== 'auto')
-          .map(([k,v]) => `<span style="color:var(--text-dim);">${k}:</span> ${v}`)
+          .map(([k,v]) => `<span style="color:var(--text-dim);">${escHtml(k)}:</span> ${escHtml(typeof v === 'object' ? JSON.stringify(v) : v)}`)
           .join('  ·  ');
         if (parts) extraHtml = `<div style="font-size:12px;color:var(--text-dim);margin-top:2px;">${parts}</div>`;
       } catch(e) {}
@@ -15121,7 +15081,7 @@ function renderSysLog() {
 }
 
 function exportSysLogCSV() {
-  if (!sysLogCache.length) { alert('Load the log first (click ↺ Refresh).'); return; }
+  if (!sysLogCache.length) { themedAlert('Load the log first (click ↺ Refresh).'); return; }
   const header = ['Timestamp (PT)', 'Category', 'Action', 'Detail', 'Actor', 'Role', 'Extra'];
   const rows   = sysLogCache.map(r => [
     fmtSyslogTS(r.created_at),
@@ -15154,7 +15114,7 @@ const FULL_BACKUP_TABLES = [
 ];
 
 async function exportFullBackup() {
-  if (!confirm(`Export a full JSON backup covering ${FULL_BACKUP_TABLES.length} tables? This can take a moment on a large dataset.`)) return;
+  if (!(await themedConfirm(`Export a full JSON backup covering ${FULL_BACKUP_TABLES.length} tables? This can take a moment on a large dataset.`))) return;
   const statusEl = document.getElementById('fullBackupStatus');
   const backup = {
     exported_at: new Date().toISOString(),
@@ -15703,7 +15663,7 @@ async function quickStatusCycle(id) {
   const { error } = await sb.from('resources').update({
     status: next, updated_at: now, updated_by: who,
   }).eq('id', id);
-  if (error) { alert('Error updating resource: ' + error.message); return; }
+  if (error) { themedAlert('Error updating resource: ' + error.message); return; }
 
   r.status = next;
   r.updatedAt = now;
@@ -15768,7 +15728,7 @@ function toggleReturnFields() {
 
 async function saveResource() {
   const name = document.getElementById('rm-name').value.trim();
-  if (!name) { alert('Resource Name is required.'); return; }
+  if (!name) { themedAlert('Resource Name is required.'); return; }
 
   const status = document.getElementById('rm-status').value;
   const expReturnV = document.getElementById('rm-expected-return').value;
@@ -15795,7 +15755,7 @@ async function saveResource() {
     const prev = resources.find(r => r.id === resourceEditingId);
     const prevStatus = prev?.status;
     const { error } = await sb.from('resources').update(row).eq('id', resourceEditingId);
-    if (error) { alert('Error saving resource: ' + error.message); return; }
+    if (error) { themedAlert('Error saving resource: ' + error.message); return; }
     logActivity(`Resource <span class="log-ch">${name}</span> updated — ${RES_STATUS_LABELS[status]}`);
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, data, RESOURCE_TRACKED_FIELDS);
@@ -15811,7 +15771,7 @@ async function saveResource() {
     }
   } else {
     const { data: inserted, error } = await sb.from('resources').insert(row).select('id').single();
-    if (error) { alert('Error saving resource: ' + error.message); return; }
+    if (error) { themedAlert('Error saving resource: ' + error.message); return; }
     logActivity(`Resource <span class="log-ch">${name}</span> added — ${RES_STATUS_LABELS[status]}`);
     if (inserted?.id) await logRecordHistory('resources', inserted.id, name, 'created', null);
   }
@@ -15825,7 +15785,7 @@ async function deleteResource(id) {
   const r = resources.find(x => x.id === id);
   if (!r || !(await themedConfirm(`Remove "${r.name}" from resources?`))) return;
   const { error } = await sb.from('resources').delete().eq('id', id);
-  if (error) { alert('Error deleting resource: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting resource: ' + error.message); return; }
   logActivity(`Resource <span class="log-ch">${r.name}</span> removed`);
   await loadResources();
   closeResourceModal();
@@ -15834,7 +15794,7 @@ async function deleteResource(id) {
 
 // Stub — category management UI can be added later
 function openResourceCategoryModal() {
-  alert('Category management coming soon. Current categories: Vehicle, Cache / Equipment, Personnel, Aircraft, Watercraft, Other.');
+  themedAlert('Category management coming soon. Current categories: Vehicle, Cache / Equipment, Personnel, Aircraft, Watercraft, Other.');
 }
 
 // ─────────────────────────────────────────────
@@ -16191,7 +16151,7 @@ async function savePart() {
           part_id: inserted.id, action: 'added', quantity_change: row.quantity_on_hand, quantity_after: row.quantity_on_hand,
           detail: 'Part added to inventory', actor: who, agency_id: agencyId(),
         });
-      } catch(e) {}
+      } catch(e) { console.warn('parts_usage_log insert:', e.message); }
     }
   }
 
@@ -16205,7 +16165,7 @@ async function deletePart() {
   const p = partsInventory.find(x => String(x.id) === String(currentPartId));
   if (!p || !(await themedConfirm(`Remove "${p.name}" from parts inventory? This also removes its usage history.`))) return;
   const { error } = await sb.from('parts_inventory').delete().eq('id', p.id);
-  if (error) { alert('Error deleting part: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting part: ' + error.message); return; }
   logEvent('system', 'Part Deleted', p.name, { part: p.name });
   await loadPartsInventory();
   closePartModal();
@@ -16249,7 +16209,7 @@ function renderPartsUsageLog() {
 }
 
 function exportPartsCSV() {
-  if (!partsInventory.length) { alert('No parts to export.'); return; }
+  if (!partsInventory.length) { themedAlert('No parts to export.'); return; }
   const header = ['Part Number','Name','Category','Qty On Hand','Reorder Threshold','Reorder Qty','Unit Cost','Vendor','Vendor Part #','Location','Status','Notes'];
   const rows = partsInventory.map(p => [
     p.part_number||'', p.name||'', p.category||'', p.quantity_on_hand ?? 0, p.reorder_threshold ?? 0,
@@ -16514,7 +16474,7 @@ async function deleteSite() {
 }
 
 function exportSitesCSV() {
-  if (!sites.length) { alert('No sites to export.'); return; }
+  if (!sites.length) { themedAlert('No sites to export.'); return; }
   const header = ['Name','Type','Status','Latitude','Longitude','Elevation (ft)','Antenna Height (ft)','Address','Frequency Notes','Notes'];
   const rows = sites.map(s => [
     s.name||'', SITE_TYPE_LABELS[s.site_type]||s.site_type, SITE_STATUS_LABELS[s.status]||s.status,
@@ -16562,18 +16522,35 @@ function usePointForRfDeconflicter(siteId) {
 // OS-styled browser popup. Promise-based: `if (!(await themedConfirm(msg))) return;`
 // is a drop-in replacement for `if (!confirm(msg)) return;` in any
 // async function. ──
+// themedAlert(msg) is the same dialog with a single OK button, replacing
+// native alert(). Dialogs are queued, so an alert raised while a confirm is
+// open waits its turn instead of replacing it.
 let _themedConfirmResolver = null;
+let _themedDialogQueue = Promise.resolve();
+function _showThemedDialog(message, { title, confirmText, cancelText, showCancel }) {
+  const run = () => new Promise(resolve => {
+    document.getElementById('themedConfirmTitle').textContent = title;
+    document.getElementById('themedConfirmMessage').textContent = String(message ?? '');
+    document.getElementById('themedConfirmOkBtn').textContent = confirmText;
+    const cancel = document.getElementById('themedConfirmCancelBtn');
+    cancel.textContent = cancelText;
+    cancel.style.display = showCancel ? '' : 'none';
+    document.getElementById('themedConfirmOverlay').classList.add('open');
+    _themedConfirmResolver = resolve;
+  });
+  const p = _themedDialogQueue.then(run);
+  _themedDialogQueue = p.catch(() => {});
+  return p;
+}
 function themedConfirm(message, { title = 'Confirm', confirmText = 'Confirm', cancelText = 'Cancel' } = {}) {
-  document.getElementById('themedConfirmTitle').textContent = title;
-  document.getElementById('themedConfirmMessage').textContent = message;
-  document.getElementById('themedConfirmOkBtn').textContent = confirmText;
-  document.getElementById('themedConfirmCancelBtn').textContent = cancelText;
-  document.getElementById('themedConfirmOverlay').classList.add('open');
-  return new Promise(resolve => { _themedConfirmResolver = resolve; });
+  return _showThemedDialog(message, { title, confirmText, cancelText, showCancel: true });
+}
+function themedAlert(message, { title = 'Notice', okText = 'OK' } = {}) {
+  return _showThemedDialog(message, { title, confirmText: okText, cancelText: 'Cancel', showCancel: false }).then(() => {});
 }
 function _themedConfirmResolve(result) {
   document.getElementById('themedConfirmOverlay').classList.remove('open');
-  if (_themedConfirmResolver) { _themedConfirmResolver(result); _themedConfirmResolver = null; }
+  if (_themedConfirmResolver) { const r = _themedConfirmResolver; _themedConfirmResolver = null; r(result); }
 }
 
 function openReportPrintWindow(title, bodyHtml, subtitle = '', filterDesc = '') {
@@ -18241,7 +18218,7 @@ async function deleteReservation(id) {
   const r = reservations.find(x => x.id === id);
   if (!r || !(await themedConfirm(`Delete reservation "${r.title}"?`))) return;
   const { error } = await sb.from('reservations').delete().eq('id', id);
-  if (error) { alert('Error deleting reservation: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting reservation: ' + error.message); return; }
   logEvent('reservation', 'Deleted', `"${r.title}" · ${r.channelDesignator || '—'} · was ${r.start} → ${r.end}`, {
     channels: r.channelDesignator, requestor: r.requestor, agency: r.agency
   });
@@ -18519,7 +18496,7 @@ function updateTgBulkActionBar() {
 
 async function applyBulkTgStatus(status) {
   if (!bulkSelectedTalkgroups.size) return;
-  if (!confirm(`Set ${bulkSelectedTalkgroups.size} talkgroup(s) to "${statusLabels[status]||status}"?`)) return;
+  if (!(await themedConfirm(`Set ${bulkSelectedTalkgroups.size} talkgroup(s) to "${statusLabels[status]||status}"?`))) return;
   const ids = [...bulkSelectedTalkgroups];
   const who = currentUser?.name || 'Unknown';
   for (const id of ids) {
@@ -18574,7 +18551,7 @@ async function deleteTalkgroup(id) {
   const tg = talkgroups.find(x => String(x.id) === String(id));
   if (!tg || !(await themedConfirm(`Remove talkgroup "${tg.name}" (${tg.tgId})?`))) return;
   const { error } = await sb.from('talkgroups').delete().eq('id', id);
-  if (error) { alert('Error deleting talkgroup: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting talkgroup: ' + error.message); return; }
   logActivity(`Talkgroup <span class="log-ch">${tg.name}</span> removed by ${currentUser?.name || 'Unknown'}`);
   await loadTalkgroups();
   closeTalkgroupModal();
@@ -18586,7 +18563,7 @@ async function saveTalkgroup() {
   const tgId   = document.getElementById('tg-id').value.trim();
   const system = document.getElementById('tg-system').value.trim();
   const name   = document.getElementById('tg-name').value.trim();
-  if (!tgId || !name) { alert('Talkgroup ID and Name are required.'); return; }
+  if (!tgId || !name) { themedAlert('Talkgroup ID and Name are required.'); return; }
   const who = currentUser?.name || 'Unknown';
   const notes = document.getElementById('tg-notes-inline').value.trim() || document.getElementById('tg-notes').value.trim();
 
@@ -18603,11 +18580,11 @@ async function saveTalkgroup() {
 
   if (tgEditingId) {
     const { error } = await sb.from('talkgroups').update(row).eq('id', tgEditingId);
-    if (error) { alert('Error saving talkgroup: ' + error.message); return; }
+    if (error) { themedAlert('Error saving talkgroup: ' + error.message); return; }
     logActivity(`Talkgroup <span class="log-ch">${name}</span> updated by ${who}`);
   } else {
     const { error } = await sb.from('talkgroups').insert(row);
-    if (error) { alert('Error adding talkgroup: ' + error.message); return; }
+    if (error) { themedAlert('Error adding talkgroup: ' + error.message); return; }
     logActivity(`Talkgroup <span class="log-ch">${name}</span> added by ${who}`);
   }
 
@@ -19488,17 +19465,17 @@ function loadViewerConfigUI() {
 async function sendPasswordReset() {
   const email = document.getElementById('loginUser').value.trim().toLowerCase();
   if (!email) {
-    alert('Enter your email address first, then click Forgot Password.');
+    themedAlert('Enter your email address first, then click Forgot Password.');
     return;
   }
-  if (!confirm(`Send a password reset link to:\n\n${email}\n\nContinue?`)) return;
+  if (!(await themedConfirm(`Send a password reset link to:\n\n${email}\n\nContinue?`))) return;
   const { error } = await sb.auth.resetPasswordForEmail(email, {
     redirectTo: window.location.href
   });
   if (error) {
-    alert('Error sending reset email: ' + error.message);
+    themedAlert('Error sending reset email: ' + error.message);
   } else {
-    alert(`Password reset email sent to ${email}.\n\nCheck your inbox and spam folder.`);
+    themedAlert(`Password reset email sent to ${email}.\n\nCheck your inbox and spam folder.`);
   }
 }
 
@@ -19539,7 +19516,8 @@ async function sendPasswordReset() {
     if (dy > 80) {
       // Pulled down far enough — find and call the close button
       const closeBtn = startEl.querySelector('.modal-close, [onclick*="close"], [onclick*="Close"]');
-      if (closeBtn) closeBtn.click();
+      if (startEl.id === 'themedConfirmOverlay') _themedConfirmResolve(false); // settle the pending dialog
+      else if (closeBtn) closeBtn.click();
       else startEl.classList.remove('open');
     }
     isDragging = false; startEl = null;
@@ -19779,19 +19757,19 @@ async function loadSharedReferenceData() {
   try {
     const { data } = await sb.from('radio_models').select('*').order('name');
     triggerModels = (data||[]).map(r=>r.name);
-  } catch(e) {}
+  } catch(e) { console.warn('loadSharedReferenceData:', e.message); }
   if (!triggerModels.length) triggerModels = [...DEFAULT_RADIO_MODELS];
   // Load radio bands
   try {
     const { data } = await sb.from('radio_bands').select('*').order('name');
     triggerBands = (data||[]).map(r=>r.name);
-  } catch(e) {}
+  } catch(e) { console.warn('loadSharedReferenceData:', e.message); }
   if (!triggerBands.length) triggerBands = [...DEFAULT_RADIO_BANDS];
   // Load channel functions
   try {
     const { data } = await sb.from('channel_functions').select('*').order('name');
     channelFunctions = (data||[]).map(r=>r.name);
-  } catch(e) {}
+  } catch(e) { console.warn('loadSharedReferenceData:', e.message); }
   if (!channelFunctions.length) channelFunctions = [...DEFAULT_CHANNEL_FUNCTIONS];
 }
 
@@ -19863,7 +19841,7 @@ function renderRadioStatusList() {
 async function toggleRadioStatusUnavailable(id, checked) {
   if (id) {
     const { error } = await sb.from('radio_statuses').update({ is_unavailable: checked }).eq('id', id);
-    if (error) { alert(error.message); return; }
+    if (error) { themedAlert(error.message); return; }
   }
   await loadRadioStatuses();
   renderRadioStatusList();
@@ -19879,7 +19857,7 @@ async function addRadioStatus() {
   const { error } = await sb.from('radio_statuses').insert({
     key, label, color: colorInp?.value || '#3b8fdc', sort_order: radioStatuses.length, agency_id: agencyId(),
   });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   labelInp.value = '';
   await loadRadioStatuses();
   renderRadioStatusList();
@@ -19895,7 +19873,7 @@ function renameRadioStatus(id, key, currentLabel) {
 async function saveRadioStatusLabel(id, key, newLabel) {
   if (id) {
     const { error } = await sb.from('radio_statuses').update({ label: newLabel }).eq('id', id);
-    if (error) { alert(error.message); return; }
+    if (error) { themedAlert(error.message); return; }
   }
   await loadRadioStatuses();
   renderRadioStatusList();
@@ -19905,7 +19883,7 @@ async function saveRadioStatusLabel(id, key, newLabel) {
 async function updateRadioStatusColor(id, key, newColor) {
   if (id) {
     const { error } = await sb.from('radio_statuses').update({ color: newColor }).eq('id', id);
-    if (error) { alert(error.message); return; }
+    if (error) { themedAlert(error.message); return; }
   }
   await loadRadioStatuses();
   renderRadioStatusList();
@@ -19977,7 +19955,7 @@ function editRadioSystemCode(id, currentCode) {
 
 async function saveRadioSystemField(id, patch) {
   const { error } = await sb.from('radio_systems').update(patch).eq('id', id);
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   await loadRadioSystems();
   renderRadioSystemList();
   logEvent('admin', 'Radio System Updated', JSON.stringify(patch));
@@ -19989,12 +19967,12 @@ async function addRadioSystem() {
   const label = labelInp?.value.trim();
   const code  = codeInp?.value.trim();
   if (!label) { labelInp?.focus(); return; }
-  if (!code)  { alert('System Code is required.'); codeInp?.focus(); return; }
+  if (!code)  { themedAlert('System Code is required.'); codeInp?.focus(); return; }
   const { error } = await sb.from('radio_systems').insert({
     label, default_code: code,
     sort_order: radioSystems.length, agency_id: agencyId(),
   });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   labelInp.value = '';
   codeInp.value = '';
   await loadRadioSystems();
@@ -20005,7 +19983,7 @@ async function addRadioSystem() {
 async function deleteRadioSystem(id, label) {
   if (!(await themedConfirm(`Delete System "${label}"?`))) return;
   const { error } = await sb.from('radio_systems').delete().eq('id', id);
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   await loadRadioSystems();
   renderRadioSystemList();
   logEvent('admin', 'Radio System Deleted', label);
@@ -20408,7 +20386,7 @@ function closeUasAircraftForm() {
 
 async function saveUasAircraft() {
   const tail = document.getElementById('uas-tail').value.trim();
-  if (!tail) { alert('Tail number / registration is required.'); return; }
+  if (!tail) { themedAlert('Tail number / registration is required.'); return; }
   const who = currentUser?.name || 'Unknown';
   const row = {
     tail_number:           tail,
@@ -20429,7 +20407,7 @@ async function saveUasAircraft() {
   if (uasFleetEditingId) {
     const prev = uasFleet.find(x => String(x.id) === String(uasFleetEditingId));
     const { error } = await sb.from('uas_aircraft').update(row).eq('id', uasFleetEditingId);
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Aircraft Updated', `${tail}`, { tail });
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, row, UAS_AIRCRAFT_TRACKED_FIELDS);
@@ -20437,7 +20415,7 @@ async function saveUasAircraft() {
     }
   } else {
     const { data: inserted, error } = await sb.from('uas_aircraft').insert(row).select('id').single();
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Aircraft Added', `${tail}`, { tail });
     if (inserted?.id) await logRecordHistory('uas_aircraft', inserted.id, tail, 'created', null);
   }
@@ -20450,7 +20428,7 @@ async function deleteUasAircraft(id) {
   const a = uasFleet.find(x => String(x.id) === String(id || uasFleetEditingId));
   if (!a || !(await themedConfirm(`Remove aircraft "${a.tail_number}" from the fleet?`))) return;
   const { error } = await sb.from('uas_aircraft').delete().eq('id', a.id);
-  if (error) { alert('Error deleting: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting: ' + error.message); return; }
   logEvent('uas', 'Aircraft Removed', `${a.tail_number}`, { tail: a.tail_number });
   await loadUasFleet();
   closeUasAircraftForm();
@@ -20561,7 +20539,7 @@ function closeUasPersonForm() {
 
 async function saveUasPerson() {
   const name = document.getElementById('uas-p-name').value.trim();
-  if (!name) { alert('Name is required.'); return; }
+  if (!name) { themedAlert('Name is required.'); return; }
   const who = currentUser?.name || 'Unknown';
   const row = {
     name,
@@ -20581,7 +20559,7 @@ async function saveUasPerson() {
   if (uasPersonEditingId) {
     const prev = uasPersonnel.find(x => String(x.id) === String(uasPersonEditingId));
     const { error } = await sb.from('uas_personnel').update(row).eq('id', uasPersonEditingId);
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Personnel Updated', name, { name });
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, row, UAS_PERSON_TRACKED_FIELDS);
@@ -20589,7 +20567,7 @@ async function saveUasPerson() {
     }
   } else {
     const { data: inserted, error } = await sb.from('uas_personnel').insert(row).select('id').single();
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Personnel Added', name, { name });
     if (inserted?.id) await logRecordHistory('uas_personnel', inserted.id, name, 'created', null);
   }
@@ -20602,7 +20580,7 @@ async function deleteUasPerson(id) {
   const p = uasPersonnel.find(x => String(x.id) === String(id || uasPersonEditingId));
   if (!p || !(await themedConfirm(`Remove "${p.name}" from the roster?`))) return;
   const { error } = await sb.from('uas_personnel').delete().eq('id', p.id);
-  if (error) { alert('Error deleting: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting: ' + error.message); return; }
   logEvent('uas', 'Personnel Removed', p.name, { name: p.name });
   await loadUasPersonnel();
   closeUasPersonForm();
@@ -20709,7 +20687,7 @@ function closeUasMissionForm() {
 
 async function saveUasMission() {
   const title = document.getElementById('uas-m-title').value.trim();
-  if (!title) { alert('Mission title is required.'); return; }
+  if (!title) { themedAlert('Mission title is required.'); return; }
   const who = currentUser?.name || 'Unknown';
 
   const incId = document.getElementById('uas-m-incident').value || null;
@@ -20736,7 +20714,7 @@ async function saveUasMission() {
   if (uasMissionEditingId) {
     const prev = uasMissions.find(x => String(x.id) === String(uasMissionEditingId));
     const { error } = await sb.from('uas_missions').update(row).eq('id', uasMissionEditingId);
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Mission Updated', title, { title, status: row.status });
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, row, UAS_MISSION_TRACKED_FIELDS);
@@ -20744,7 +20722,7 @@ async function saveUasMission() {
     }
   } else {
     const { data: inserted, error } = await sb.from('uas_missions').insert(row).select('id').single();
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('uas', 'Mission Created', title, { title, status: row.status });
     if (inserted?.id) await logRecordHistory('uas_missions', inserted.id, title, 'created', null);
   }
@@ -20757,7 +20735,7 @@ async function deleteUasMission(id) {
   const m = uasMissions.find(x => String(x.id) === String(id || uasMissionEditingId));
   if (!m || !(await themedConfirm(`Delete mission "${m.title}"?`))) return;
   const { error } = await sb.from('uas_missions').delete().eq('id', m.id);
-  if (error) { alert('Error deleting: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting: ' + error.message); return; }
   logEvent('uas', 'Mission Deleted', m.title, { title: m.title });
   await loadUasMissions();
   closeUasMissionForm();
@@ -20912,7 +20890,7 @@ document.addEventListener('click', e => {
 });
 
 function exportPersonnelCSV() {
-  if (!personnelRoster.length) { alert('No personnel to export.'); return; }
+  if (!personnelRoster.length) { themedAlert('No personnel to export.'); return; }
   const header = ['Name','Role / Title','Team','Phone','Email','Certification #','Cert Expires','Status','Notes'];
   const rows = personnelRoster.map(p => {
     const team = personnelTeams.find(t => String(t.id) === String(p.team_id));
@@ -20925,7 +20903,7 @@ function exportPersonnelCSV() {
 }
 
 function exportPersonnelPDF() {
-  if (!personnelRoster.length) { alert('No personnel to export.'); return; }
+  if (!personnelRoster.length) { themedAlert('No personnel to export.'); return; }
   const agencyName = currentAgency?.name || currentUser?.agencyName || 'WARDEN';
   const rows = personnelRoster.map(p => {
     const team = personnelTeams.find(t => String(t.id) === String(p.team_id));
@@ -21050,9 +21028,9 @@ function closePersonForm() {
 async function savePerson() {
   if (!canEditPersonnel()) return;
   const name = document.getElementById('per-p-name').value.trim();
-  if (!name) { alert('Name is required.'); return; }
+  if (!name) { themedAlert('Name is required.'); return; }
   const empNumber = document.getElementById('per-p-empnumber').value.trim();
-  if (empNumber && !/^\d{6}$/.test(empNumber)) { alert('Employee # must be exactly 6 digits.'); return; }
+  if (empNumber && !/^\d{6}$/.test(empNumber)) { themedAlert('Employee # must be exactly 6 digits.'); return; }
   const who = currentUser?.name || 'Unknown';
   const row = {
     name,
@@ -21073,7 +21051,7 @@ async function savePerson() {
   if (personEditingId) {
     const prev = personnelRoster.find(x => String(x.id) === String(personEditingId));
     const { error } = await sb.from('personnel').update(row).eq('id', personEditingId);
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('personnel', 'Person Updated', name, { name });
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, row, PERSON_TRACKED_FIELDS);
@@ -21081,7 +21059,7 @@ async function savePerson() {
     }
   } else {
     const { data: inserted, error } = await sb.from('personnel').insert(row).select('id').single();
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('personnel', 'Person Added', name, { name });
     if (inserted?.id) await logRecordHistory('personnel', inserted.id, name, 'created', null);
   }
@@ -21095,7 +21073,7 @@ async function deletePerson(id) {
   const p = personnelRoster.find(x => String(x.id) === String(id || personEditingId));
   if (!p || !(await themedConfirm(`Remove "${p.name}" from the roster?`))) return;
   const { error } = await sb.from('personnel').delete().eq('id', p.id);
-  if (error) { alert('Error deleting: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting: ' + error.message); return; }
   logEvent('personnel', 'Person Removed', p.name, { name: p.name });
   await loadPersonnelRoster();
   closePersonForm();
@@ -21169,7 +21147,7 @@ function closeTeamForm() {
 async function saveTeam() {
   if (!canEditPersonnel()) return;
   const name = document.getElementById('per-t-name').value.trim();
-  if (!name) { alert('Team name is required.'); return; }
+  if (!name) { themedAlert('Team name is required.'); return; }
   const who = currentUser?.name || 'Unknown';
   const row = {
     name,
@@ -21184,7 +21162,7 @@ async function saveTeam() {
   if (personTeamEditingId) {
     const prev = personnelTeams.find(x => String(x.id) === String(personTeamEditingId));
     const { error } = await sb.from('personnel_teams').update(row).eq('id', personTeamEditingId);
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('personnel', 'Team Updated', name, { name });
     if (prev) {
       const fieldDiffs = diffRecordFields(prev, row, PERSONNEL_TEAM_TRACKED_FIELDS);
@@ -21192,7 +21170,7 @@ async function saveTeam() {
     }
   } else {
     const { data: inserted, error } = await sb.from('personnel_teams').insert(row).select('id').single();
-    if (error) { alert('Error saving: ' + error.message); return; }
+    if (error) { themedAlert('Error saving: ' + error.message); return; }
     logEvent('personnel', 'Team Added', name, { name });
     if (inserted?.id) await logRecordHistory('personnel_teams', inserted.id, name, 'created', null);
   }
@@ -21210,9 +21188,9 @@ async function deleteTeam(id) {
   const msg = memberCount > 0
     ? `"${t.name}" has ${memberCount} member(s) assigned. Delete the team anyway? They'll become unassigned.`
     : `Delete team "${t.name}"?`;
-  if (!confirm(msg)) return;
+  if (!(await themedConfirm(msg))) return;
   const { error } = await sb.from('personnel_teams').delete().eq('id', t.id);
-  if (error) { alert('Error deleting: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting: ' + error.message); return; }
   logEvent('personnel', 'Team Deleted', t.name, { name: t.name });
   await loadPersonnelTeams();
   await loadPersonnelRoster(); // team_id FK likely set null by DB, refresh to reflect
@@ -21547,7 +21525,7 @@ async function releaseRidReservation(id) {
     : (res.start_id === res.end_id ? `ID ${res.start_id}` : `IDs ${res.start_id}–${res.end_id}`);
   if (!(await themedConfirm(`Release this reservation?\n\n${label}${res.note ? ' — '+res.note : ''}\n\nThese IDs become Free again.`, { title: 'Release Reservation', confirmText: 'Release' }))) return;
   const { error } = await sb.from('rid_reservations').delete().eq('id', id);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logEvent('rid', 'RID Reservation Released', `${label}${res.note ? ' — '+res.note : ''}`);
   await loadRidReservations();
   renderRidManager();
@@ -21696,7 +21674,7 @@ async function ridAssignNextFromReservation(reservationId) {
       return;
     }
   }
-  alert('Every ID in this reservation is already committed to a radio.');
+  themedAlert('Every ID in this reservation is already committed to a radio.');
 }
 
 // Builds a one-time lookup of every committed System ID, scoped per
@@ -21857,10 +21835,10 @@ function copyFreeRidsToClipboard() {
       if (state === 'free') freeIds.push(isMdc ? ridDecimalToHex(id) : id);
     }
   }
-  if (!freeIds.length) { alert('No free IDs found in configured ranges.'); return; }
+  if (!freeIds.length) { themedAlert('No free IDs found in configured ranges.'); return; }
   navigator.clipboard?.writeText(freeIds.join(', '))
     .then(() => pushNotification('available', `📋 ${freeIds.length} free Radio ID${freeIds.length!==1?'s':''} copied to clipboard`))
-    .catch(() => alert(`Free IDs (${freeIds.length}):\n${freeIds.join(', ')}`));
+    .catch(() => themedAlert(`Free IDs (${freeIds.length}):\n${freeIds.join(', ')}`));
 }
 
 // Just the single next free ID, for the common case of "I need one ID
@@ -21881,12 +21859,12 @@ function copyNextFreeRidToClipboard() {
         const display = isMdc ? ridDecimalToHex(id) : String(id);
         navigator.clipboard?.writeText(display)
           .then(() => pushNotification('available', `📋 Next free ID ${display} (${range.name}) copied to clipboard`))
-          .catch(() => alert(`Next free ID: ${display} (${range.name})`));
+          .catch(() => themedAlert(`Next free ID: ${display} (${range.name})`));
         return;
       }
     }
   }
-  alert(rangeF === 'all' ? 'No free IDs found in any configured range.' : 'No free IDs found in the selected range.');
+  themedAlert(rangeF === 'all' ? 'No free IDs found in any configured range.' : 'No free IDs found in the selected range.');
 }
 
 // ── Main render ──
@@ -22122,7 +22100,7 @@ function exportFreeRidsCsv() {
       if (state === 'free') rows.push([isMdc ? ridDecimalToHex(id) : id, isMdc ? id : '', range.name, range.start_id, range.end_id]);
     }
   }
-  if (!rows.length) { alert('No free IDs found.'); return; }
+  if (!rows.length) { themedAlert('No free IDs found.'); return; }
   downloadCSV(`free-radio-ids-${new Date().toLocaleDateString('en-CA')}.csv`, header, rows);
   logEvent('rid', 'Free IDs Exported', `${rows.length} free IDs exported to CSV`);
 }
@@ -22142,7 +22120,7 @@ function exportCommittedRidsCsv() {
       if (state === 'committed') rows.push([isMdc ? ridDecimalToHex(id) : id, isMdc ? id : '', range.name, radio?.serial_number||'', radio?.radio_model||'', radio?.assigned_unit||'']);
     }
   }
-  if (!rows.length) { alert('No committed IDs found.'); return; }
+  if (!rows.length) { themedAlert('No committed IDs found.'); return; }
   downloadCSV(`committed-radio-ids-${new Date().toLocaleDateString('en-CA')}.csv`, header, rows);
   logEvent('rid', 'Committed IDs Exported', `${rows.length} committed IDs exported to CSV`);
 }
@@ -22179,13 +22157,13 @@ function exportMdcApxUclCsv() {
     refRows.push([hex, decimal, alias, r.serial_number || '']);
   });
 
-  if (!rows.length) { alert('No radios with a valid MDC ID found.'); return; }
+  if (!rows.length) { themedAlert('No radios with a valid MDC ID found.'); return; }
 
   downloadCSV(`mdc-ucl-import-${new Date().toLocaleDateString('en-CA')}.csv`, header, rows);
   downloadCSV(`mdc-ucl-hex-decimal-reference-${new Date().toLocaleDateString('en-CA')}.csv`,
     ['MDC ID (hex)', 'MDC ID (decimal — used in import file)', 'Alias Used', 'Serial Number'], refRows);
 
-  if (skipped.length) alert(`${skipped.length} radio(s) skipped — invalid or missing MDC ID:\n${skipped.join('\n')}`);
+  if (skipped.length) themedAlert(`${skipped.length} radio(s) skipped — invalid or missing MDC ID:\n${skipped.join('\n')}`);
   logEvent('rid', 'MDC UCL Export', `${rows.length} radio(s) exported for APX CPS import${skipped.length ? `, ${skipped.length} skipped` : ''}`);
 }
 
@@ -22390,7 +22368,7 @@ async function deleteRidRange(id) {
   const r = ridRanges.find(x => String(x.id) === String(id));
   if (!r || !(await themedConfirm(`Delete range "${r.name}" (${r.start_id}–${r.end_id})?\nThis only deletes the range definition — radio records in Inventory are not affected.`))) return;
   const { error } = await sb.from('rid_ranges').delete().eq('id', id);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logEvent('admin', 'RID Range Deleted', `${r.name} (${r.start_id}–${r.end_id})`);
   await loadRidRanges();
   renderAdminRidRanges();
@@ -22659,14 +22637,14 @@ async function saveMaintenanceEntry() {
   const date = document.getElementById('invMaintDate').value;
   const desc = document.getElementById('invMaintDesc').value.trim();
   const costRaw = document.getElementById('invMaintCost').value;
-  if (!date || !desc) { alert('Date and description are required.'); return; }
+  if (!date || !desc) { themedAlert('Date and description are required.'); return; }
   const r = inventory.find(x => String(x.id) === String(currentInvId));
   const { error } = await sb.from('radio_maintenance_log').insert({
     radio_id: currentInvId, date_performed: date, description: desc,
     cost: costRaw ? parseFloat(costRaw) : null,
     performed_by: currentUser?.name || 'Unknown', agency_id: agencyId(),
   });
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   await logCustodyEvent(currentInvId, 'NOTE', `Maintenance logged: ${desc}`);
   logEvent('inventory', 'Maintenance Logged', `${r?.serial_number||currentInvId} — ${desc}`);
   document.getElementById('invMaintDate').value = '';
@@ -22708,7 +22686,7 @@ async function saveStatusChange() {
     assigned_unit: unit || null,
     updated_by: who, updated_at: new Date().toISOString()
   }).eq('id', currentInvId);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
 
   const detail = `Status: ${INV_STATUS_LABELS[r.status]} → ${INV_STATUS_LABELS[newStatus]}` +
     (unit   ? ` · Unit/Person: ${unit}` : '') +
@@ -22841,9 +22819,9 @@ async function openInventoryForm(id) {
       try {
         const { data } = await sb.from('radio_inventory').select('*').eq('id', id).single();
         if (data) r = data;
-      } catch(e) {}
+      } catch(e) { console.warn('radio_inventory lookup:', e.message); }
     }
-    if (!r) { alert('Could not load radio record. Please try again.'); return; }
+    if (!r) { themedAlert('Could not load radio record. Please try again.'); return; }
 
     document.getElementById('invEditTitle').textContent = `Edit — ${r.serial_number}`;
     document.getElementById('ie-serial').value        = r.serial_number    || '';
@@ -23049,7 +23027,7 @@ function checkSystemIdConflicts(payload, excludeInventoryId, extraIdRows = []) {
 
 // Presents the conflict list and asks the user to confirm override.
 // Returns true if the user acknowledges and wants to proceed anyway.
-function confirmSystemIdOverride(conflicts) {
+async function confirmSystemIdOverride(conflicts) {
   const msg = [
     '⚠ DUPLICATE ID CONFLICT',
     '',
@@ -23062,7 +23040,7 @@ function confirmSystemIdOverride(conflicts) {
     '',
     'Override and save anyway?',
   ].join('\n');
-  return confirm(msg);
+  return themedConfirm(msg, { title: 'ID conflict', confirmText: 'Save anyway' });
 }
 
 // ── INVENTORY BULK MODE ──
@@ -23096,14 +23074,14 @@ function toggleBulkSelect(id, el) {
 }
 
 function bulkSignOutSelected() {
-  if (!invBulkSelected.size) { alert('No radios selected.'); return; }
+  if (!invBulkSelected.size) { themedAlert('No radios selected.'); return; }
   openSignOutAccessoriesModal([...invBulkSelected]);
 }
 
 async function applyBulkStatusChange() {
   const newStatus = document.getElementById('invBulkStatus')?.value;
-  if (!newStatus) { alert('Choose a status first.'); return; }
-  if (!invBulkSelected.size) { alert('No radios selected.'); return; }
+  if (!newStatus) { themedAlert('Choose a status first.'); return; }
+  if (!invBulkSelected.size) { themedAlert('No radios selected.'); return; }
   if (!(await themedConfirm(`Set ${invBulkSelected.size} radio(s) to "${INV_STATUS_LABELS[newStatus]}"?`))) return;
 
   const who = currentUser?.name || 'Unknown';
@@ -23121,7 +23099,7 @@ async function applyBulkStatusChange() {
     }
   }
 
-  if (errors) alert(`${errors} update(s) failed.`);
+  if (errors) themedAlert(`${errors} update(s) failed.`);
   else pushNotification('available', `✓ ${invBulkSelected.size} radio(s) set to ${INV_STATUS_LABELS[newStatus]}`);
   await loadInventory();
   toggleInventoryBulkMode();
@@ -23131,7 +23109,7 @@ async function applyBulkStatusChange() {
 // Mass-mark (or unmark) selected radios' control top as replaced — for when
 // a batch of units all had their control tops swapped in the same service run.
 async function applyBulkControlTopReplaced(flag) {
-  if (!invBulkSelected.size) { alert('No radios selected.'); return; }
+  if (!invBulkSelected.size) { themedAlert('No radios selected.'); return; }
   const verb = flag ? 'mark' : 'unmark';
   if (!(await themedConfirm(`${flag ? 'Mark' : 'Unmark'} control top replaced for ${invBulkSelected.size} radio(s)?`))) return;
 
@@ -23146,7 +23124,7 @@ async function applyBulkControlTopReplaced(flag) {
     await logCustodyEvent(id, 'CONTROL_TOP', `Control top ${flag ? 'marked replaced' : 'unmarked'} (bulk) by ${who}`);
   }
 
-  if (errors) alert(`${errors} update(s) failed.`);
+  if (errors) themedAlert(`${errors} update(s) failed.`);
   else pushNotification('available', `✓ Control top ${flag ? 'replaced flag set' : 'flag cleared'} on ${invBulkSelected.size} radio(s)`);
   await loadInventory();
   toggleInventoryBulkMode();
@@ -23290,7 +23268,7 @@ async function runControlTopBulk() {
     if (preview) preview.textContent = `Updating… ${done}/${_ctBulkMatches.length}`;
   }
 
-  if (errors) alert(`${errors} of ${_ctBulkMatches.length} update(s) failed.`);
+  if (errors) themedAlert(`${errors} of ${_ctBulkMatches.length} update(s) failed.`);
   else pushNotification('available', `✓ Control top ${flag ? 'replaced flag set' : 'flag cleared'} on ${_ctBulkMatches.length} radio(s)`);
   await loadInventory();
   logEvent('inventory', 'Bulk Control Top Update (list)', `${_ctBulkMatches.length} radios via pasted serial list`);
@@ -23332,7 +23310,7 @@ async function addSignoutAccessory() {
   const name = inp?.value.trim();
   if (!name) return;
   const { error } = await sb.from('signout_accessories').insert({ name, sort_order: signoutAccessories.length, agency_id: agencyId() });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadSignoutAccessories();
   renderSignoutAccessoryList();
@@ -23364,7 +23342,7 @@ async function addRidCustomSystem() {
   const name = inp?.value.trim();
   if (!name) return;
   const { error } = await sb.from('rid_custom_systems').insert({ name, agency_id: agencyId() });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadRidCustomSystems();
   renderRidCustomSystemList();
@@ -23379,7 +23357,7 @@ async function deleteRidCustomSystem(id, name) {
     : '';
   if (!(await themedConfirm(`Delete specialty system "${name}"?${warn}`))) return;
   const { error } = await sb.from('rid_custom_systems').delete().eq('id', id);
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   await loadRidCustomSystems();
   renderRidCustomSystemList();
   logEvent('admin', 'Specialty System Deleted', name);
@@ -23704,7 +23682,7 @@ async function saveInventoryRecord() {
     const prev = inventory.find(x => String(x.id) === String(inventoryEditingId));
     // Conflict check — block if system IDs collide with another radio unless overridden
     const conflicts = checkSystemIdConflicts(row, inventoryEditingId, extraIdRows);
-    if (conflicts.length && !confirmSystemIdOverride(conflicts)) return;
+    if (conflicts.length && !(await confirmSystemIdOverride(conflicts))) return;
 
     const { error } = await sb.from('radio_inventory').update(row).eq('id', inventoryEditingId);
     if (error) { errEl.textContent = 'Error: ' + error.message; return; }
@@ -23729,7 +23707,7 @@ async function saveInventoryRecord() {
     }
   } else {
     const conflicts = checkSystemIdConflicts(row, null, extraIdRows);
-    if (conflicts.length && !confirmSystemIdOverride(conflicts)) return;
+    if (conflicts.length && !(await confirmSystemIdOverride(conflicts))) return;
     const { data: inserted, error } = await sb.from('radio_inventory').insert(row).select('id').single();
     if (error) { errEl.textContent = 'Error: ' + error.message; return; }
     radioId = inserted?.id;
@@ -23775,7 +23753,7 @@ async function logCustodyEvent(inventoryId, action, detail) {
       created_at: new Date().toISOString(),
       agency_id: agencyId(),
     });
-  } catch(e) {}
+  } catch(e) { console.warn('inventory history insert:', e.message); }
 }
 
 async function logInventoryEvent(action, serial, detail) {
@@ -23788,7 +23766,7 @@ async function logInventoryEvent(action, serial, detail) {
       action, serial_number: serial, detail, actor, actor_role: actorRole, created_at: now,
       agency_id: agencyId(),
     });
-  } catch(e) {}
+  } catch(e) { console.warn('inventory log:', e.message); }
   // Also write to master activity_log (skip routine views to reduce noise)
   if (action !== 'VIEW') {
     try {
@@ -23802,7 +23780,7 @@ async function logInventoryEvent(action, serial, detail) {
         extra:      serial ? JSON.stringify({ serial_number: serial }) : null,
         agency_id:  agencyId(),
       });
-    } catch(e) {}
+    } catch(e) { console.warn('activity log insert:', e.message); }
   }
 }
 
@@ -23869,7 +23847,7 @@ async function deleteCustodyEntry(id) {
   const serial = entry.radio_inventory?.serial_number || '(unknown radio)';
   if (!(await themedConfirm(`Delete this custody entry for ${serial}?\n\n"${entry.detail || entry.action}"\n\nThis cannot be undone.`, { title: 'Delete Custody Entry', confirmText: 'Delete' }))) return;
   const { error } = await sb.from('inventory_custody').delete().eq('id', id);
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
   logEvent('admin', 'Custody Entry Deleted', `${serial} — "${entry.detail || entry.action}" (originally logged by ${entry.actor || 'unknown'})`);
   custodyCache = custodyCache.filter(r => String(r.id) !== String(id));
   renderCustodyLog();
@@ -23930,7 +23908,7 @@ function jumpToInventoryImport() {
 // Assigned Unit/Person column and CAD ID Display, no separate alias,
 // firmware, codeplug, or last-programmed columns.
 function exportInventoryCSV() {
-  if (!inventory.length) { alert('No inventory data to export.'); return; }
+  if (!inventory.length) { themedAlert('No inventory data to export.'); return; }
   const header = ['serial_number','radio_model','radio_band','status','assigned_unit','cad_id_display','emp_number','agency','purchase_date','control_top_replaced','mdc_id','larics_id','ici_id','cwirs_id','cris_id','notes'];
   const rows = inventory.map(r => [
     r.serial_number||'', r.radio_model||'', r.radio_band||'', r.status||'in-stock',
@@ -24063,7 +24041,7 @@ async function runSystemIdImport() {
 
 
 function exportCustodyCSV() {
-  if (!currentInvId) { alert('Open a radio record first.'); return; }
+  if (!currentInvId) { themedAlert('Open a radio record first.'); return; }
   const header = ['Timestamp (PT)','Serial Number','Action','Detail','Actor'];
   const rows = custodyCache.map(r => [
     new Date(r.created_at).toLocaleString('en-US',{timeZone:'America/Los_Angeles'}),
@@ -24179,7 +24157,7 @@ async function addTroZone() {
     .eq('agency_id', currentAgency?.id).order('sort_order', { ascending: false }).limit(1);
   const nextOrder = existing?.length ? (existing[0].sort_order + 1) : 0;
   const { error } = await sb.from('tro_zones').insert({ name, agency_id: currentAgency?.id, sort_order: nextOrder });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadTroZones();
   renderTroZoneList();
@@ -24260,7 +24238,7 @@ async function addRadioModel() {
   const name = inp?.value.trim();
   if (!name) return;
   const { error } = await sb.from('radio_models').insert({ name });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadSharedReferenceData();
   renderRadioModelList();
@@ -24293,7 +24271,7 @@ async function addRadioBand() {
   const name = inp?.value.trim();
   if (!name) return;
   const { error } = await sb.from('radio_bands').insert({ name });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadSharedReferenceData();
   renderRadioBandList();
@@ -24326,7 +24304,7 @@ async function addChannelFunction() {
   const name = inp?.value.trim().toUpperCase();
   if (!name) return;
   const { error } = await sb.from('channel_functions').insert({ name });
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   inp.value = '';
   await loadSharedReferenceData();
   renderChannelFunctionList();
@@ -24863,7 +24841,7 @@ async function closeIncidentConfirm(id) {
   if (!inc) return;
   const newStatus = inc.status === 'closed' ? 'active' : 'closed';
   const { error } = await sb.from('incidents').update({ status: newStatus, updated_by: currentUser?.name||'Unknown', updated_at: new Date().toISOString() }).eq('id', id);
-  if (error) { alert(error.message); return; }
+  if (error) { themedAlert(error.message); return; }
   // Release channels when closing an incident
   if (newStatus === 'closed') await releaseIncidentChannels(inc);
   logEvent('incident', `Incident ${newStatus === 'closed' ? 'Closed' : 'Reopened'}`, inc.name, { incident: inc.name, number: inc.number });
@@ -24877,7 +24855,7 @@ async function deleteIncident(id) {
   if (!(await themedConfirm(`Permanently delete incident "${inc.name}"? This cannot be undone.\n\nChannels assigned to this incident will be marked Available.`))) return;
   await releaseIncidentChannels(inc);
   const { error } = await sb.from('incidents').delete().eq('id', id);
-  if (error) { alert('Error deleting incident: ' + error.message); return; }
+  if (error) { themedAlert('Error deleting incident: ' + error.message); return; }
   logEvent('incident', 'Incident Deleted', inc.name, { incident: inc.name, number: inc.number });
   closeIncidentModal();
   await loadIncidents();
@@ -25086,11 +25064,11 @@ async function saveIncident() {
     const allConflicts = [...chConflicts, ...tgConflicts];
 
     if (allConflicts.length) {
-      const proceed = confirm(
+      const proceed = (await themedConfirm(
         '⚠ Conflict detected — the following are already committed elsewhere:\n\n' +
         formatConflictMessages(allConflicts).join('\n') +
         '\n\nAssigning them to this incident takes priority and will not automatically release the other commitment. Continue?'
-      );
+      ));
       if (!proceed) { logConflictEvent('blocked', 'Incident', allConflicts); return; }
       logConflictEvent('overridden', 'Incident', allConflicts);
     }
@@ -25234,7 +25212,7 @@ async function renderIncidentNotes(incidentId) {
 async function saveIncidentNote() {
   const noteText = document.getElementById('inc-new-note').value.trim();
   if (!noteText) return;
-  if (!incidentEditingId) { alert('Save the incident first before adding notes.'); return; }
+  if (!incidentEditingId) { themedAlert('Save the incident first before adding notes.'); return; }
   const inc = incidents.find(x => String(x.id) === String(incidentEditingId));
   const { error } = await sb.from('incident_notes').insert({
     incident_id: incidentEditingId,
@@ -25243,14 +25221,14 @@ async function saveIncidentNote() {
     created_at:  new Date().toISOString(),
     agency_id:   agencyId(),
   });
-  if (error) { alert('Error saving note: ' + error.message); return; }
+  if (error) { themedAlert('Error saving note: ' + error.message); return; }
   document.getElementById('inc-new-note').value = '';
   await renderIncidentNotes(incidentEditingId);
   logEvent('incident', 'Note Added', `Note added to ${inc?.name||'incident'}: ${noteText.slice(0,80)}${noteText.length>80?'…':''}`, { incident: inc?.name });
 }
 
 async function exportIncidentPDF() {
-  if (!incidentEditingId) { alert('Save the incident first.'); return; }
+  if (!incidentEditingId) { themedAlert('Save the incident first.'); return; }
   const inc = incidents.find(x => String(x.id) === String(incidentEditingId));
   if (!inc) return;
 
@@ -25282,7 +25260,7 @@ async function exportIncidentPDF() {
         </div>`;
       }).join('');
     }
-  } catch(e) {}
+  } catch(e) { console.warn('incident notes:', e.message); }
 
   const now = new Date();
   const dateStr = now.toLocaleDateString('en-US', { timeZone:'America/Los_Angeles', month:'2-digit', day:'2-digit', year:'numeric' });
@@ -25491,7 +25469,7 @@ async function loadUserAgency() {
       .eq('id', currentUser.agencyId)
       .single();
     if (data) currentAgency = rowToAgency(data);
-  } catch(e) {}
+  } catch(e) { console.warn('loadUserAgency:', e.message); }
 }
 
 async function loadAllData() {
@@ -25747,9 +25725,9 @@ async function openAgencyForm(id) {
           .select('*, agency_modules(module_key, enabled)')
           .eq('id', id).single();
         if (data) a = rowToAgency(data);
-      } catch(e) {}
+      } catch(e) { console.warn('agency lookup:', e.message); }
     }
-    if (!a) { alert('Could not load agency record. Try refreshing.'); return; }
+    if (!a) { themedAlert('Could not load agency record. Try refreshing.'); return; }
 
     document.getElementById('agencyFormTitle').textContent = `Edit — ${a.name}`;
     document.getElementById('af-name').value     = a.name     || '';
@@ -26170,7 +26148,7 @@ async function submitPublicRequest() {
     try {
       const { data } = await sb.from('agencies').select('id').eq('slug', window._pubReqAgencySlug).maybeSingle();
       if (data) agencyIdForRequest = data.id;
-    } catch(e) {}
+    } catch(e) { console.warn('public request agency lookup:', e.message); }
   }
 
   const row = {
@@ -26277,7 +26255,7 @@ function copyPublicFormLink() {
   const slug = currentAgency?.slug;
   const url  = slug ? `${base}?req=true&agency=${slug}` : `${base}?req=true`;
   navigator.clipboard.writeText(url).then(() => {
-    alert('Public request link copied to clipboard:\n\n' + url);
+    themedAlert('Public request link copied to clipboard:\n\n' + url);
   }).catch(() => {
     prompt('Copy this link:', url);
   });
@@ -26458,7 +26436,7 @@ async function saveCprNotes() {
     reviewed_by:  currentUser?.name || 'Unknown',
     reviewed_at:  new Date().toISOString(),
   }).eq('id', cprViewingId);
-  if (error) { alert('Error saving: ' + error.message); return; }
+  if (error) { themedAlert('Error saving: ' + error.message); return; }
 
   cprLoadedNotes = reviewNotes;
   cprLoadedApprovedIds = approved.all.join(',');
@@ -26503,7 +26481,7 @@ async function setCprStatus(status) {
     reviewed_at:  new Date().toISOString(),
   }).eq('id', cprViewingId);
 
-  if (error) { alert('Error: ' + error.message); return; }
+  if (error) { themedAlert('Error: ' + error.message); return; }
 
   cprLoadedNotes = reviewNotes;
   cprLoadedApprovedIds = approved.all.join(',');
@@ -26537,7 +26515,7 @@ async function generateCprICS205() {
 function emailCprRequestor() {
   const r = commPlanReqs.find(x => String(x.id) === String(cprViewingId));
   if (!r) return;
-  if (!r.requestee_email) { alert('No requestor email on file for this request.'); return; }
+  if (!r.requestee_email) { themedAlert('No requestor email on file for this request.'); return; }
 
   const approved = getCprApprovedChannelIds();
   const chIdSet = new Set(approved.channelIds);
