@@ -3049,6 +3049,29 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
+
+  /* ── Phone / field layout refinements ── */
+  @media (max-width: 768px) {
+    /* Toasts at the top on phones, so they never cover a window's buttons or the bottom bar. */
+    .notif-toast { top: calc(env(safe-area-inset-top) + 8px); bottom: auto; left: 12px; right: 12px; max-width: none; }
+    /* Long button rows and tab strips scroll sideways instead of running off screen. */
+    .inv-toolbar-actions, .sub-tab-strip { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; }
+    .inv-toolbar-actions::-webkit-scrollbar, .sub-tab-strip::-webkit-scrollbar { display: none; }
+    .inv-toolbar-actions > *, .sub-tab-strip > * { flex-shrink: 0; white-space: nowrap; }
+    #invBulkBar { flex-wrap: wrap; }
+    /* 16px text in fields stops iPhone from zooming in on every tap. */
+    .form-input, .form-select, .form-textarea, .search-input { font-size: 16px; }
+    /* Window buttons clear the home indicator and wrap into tidy rows. */
+    .modal-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); flex-wrap: wrap; gap: 8px; }
+    #invModalAdminBtns { display: grid !important; grid-template-columns: 1fr 1fr; width: 100%; }
+    #invModalAdminBtns > button { width: 100%; }
+  }
+  /* Bigger tap targets on touch screens (gloves, moving vehicles). */
+  @media (pointer: coarse) {
+    .btn-primary, .btn-secondary, .btn-danger { min-height: 40px; }
+    .modal-close, .toast-close { min-width: 40px; min-height: 40px; }
+    input[type="checkbox"], input[type="radio"] { min-width: 20px; min-height: 20px; }
+  }
   kbd.kbd { font-family: var(--font-data); font-size: 12px; padding: 2px 7px; border: 1px solid var(--border-lit, var(--border)); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-deep); color: var(--text-primary); }
   .offline-banner {
     position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 99997;
@@ -5505,7 +5528,7 @@
       </div>
 
       <!-- Sub-tabs -->
-      <div style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:14px;">
+      <div class="sub-tab-strip" style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:14px;">
         <button class="admin-sub-tab active" id="invtab-list"    onclick="switchInventoryTab('list')">📦 All Radios</button>
         <button class="admin-sub-tab"        id="invtab-custody" onclick="switchInventoryTab('custody')">🔄 Chain of Custody</button>
         <button class="admin-sub-tab"        id="invtab-log"     onclick="switchInventoryTab('log')">🕐 System Log</button>
@@ -5526,7 +5549,7 @@
               <option value="all">All Bands</option>
             </select>
           </div>
-          <div style="display:flex;gap:8px;">
+          <div class="inv-toolbar-actions" style="display:flex;gap:8px;">
             <button class="btn-secondary" id="invBulkToggleBtn" style="font-size:14px;" onclick="toggleInventoryBulkMode()">☐ Select</button>
             <button class="btn-secondary" id="invExportBtn" style="font-size:14px;" onclick="exportInventoryCSV()">⬇ CSV</button>
             <button class="btn-secondary" onclick="jumpToInventoryImport()" title="Import radios from a CSV file">⬆ Import CSV</button>
