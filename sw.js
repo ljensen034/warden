@@ -9,7 +9,7 @@
 //   Writes, sign-in and realtime are never touched.
 // - The page asks this worker to forget the saved data on sign-out.
 
-const VERSION = 'warden-sw-v1';
+const VERSION = 'warden-sw-v2';
 const SHELL_CACHE = VERSION + '-shell';
 const DATA_CACHE = 'warden-data'; // not versioned: survives app updates, cleared on sign-out
 
@@ -112,4 +112,26 @@ self.addEventListener('fetch', event => {
   if (CDN_HOSTS.includes(url.hostname)) {
     event.respondWith(cacheFirst(request));
   }
+});
+
+// ── Phone / desktop alerts (sent by supabase/functions/send-push) ──
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
+  event.waitUntil(self.registration.showNotification(data.title || 'WARDEN', {
+    body: data.body || '',
+    tag: data.tag,
+    icon: 'icon-192.png',
+    badge: 'favicon-32.png',
+    data: { url: data.url || self.registration.scope },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || self.registration.scope;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const open = list.find(c => c.url.startsWith(self.registration.scope));
+    return open ? open.focus() : self.clients.openWindow(url);
+  }));
 });

@@ -4443,6 +4443,21 @@
       </div>
 
       <div class="notif-settings-section">
+        <div class="notif-settings-label">📱 Phone &amp; Desktop Alerts</div>
+        <div style="font-size:13px;color:var(--text-dim);line-height:1.5;margin-bottom:10px;">Alerts arrive even when WARDEN is closed. On iPhone, first add WARDEN to your Home Screen (Share → Add to Home Screen) and turn alerts on from there.</div>
+        <div id="pushTopics" style="display:flex;flex-direction:column;gap:2px;margin-bottom:10px;">
+          <label class="notif-toggle-row" style="cursor:pointer;"><span class="notif-toggle-name">Channel status changes</span><input type="checkbox" data-push-topic="status" checked onchange="savePushTopics()"></label>
+          <label class="notif-toggle-row" style="cursor:pointer;"><span class="notif-toggle-name">New comm plan requests</span><input type="checkbox" data-push-topic="requests" checked onchange="savePushTopics()"></label>
+          <label class="notif-toggle-row" style="cursor:pointer;"><span class="notif-toggle-name">Radios overdue</span><input type="checkbox" data-push-topic="overdue" checked onchange="savePushTopics()"></label>
+          <label class="notif-toggle-row" style="cursor:pointer;"><span class="notif-toggle-name">Radios lost or stolen</span><input type="checkbox" data-push-topic="lost" checked onchange="savePushTopics()"></label>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+          <button class="btn-primary" id="pushToggleBtn" style="font-size:14px;" onclick="togglePushAlerts()">Turn on alerts on this device</button>
+          <span id="pushStatus" role="status" style="font-size:13px;color:var(--text-dim);"></span>
+        </div>
+      </div>
+
+      <div class="notif-settings-section">
         <div class="notif-settings-label">📧 Email Notifications</div>
         <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;">
           <input class="form-input" id="emailNotifAddress" type="email" placeholder="name@agency.gov" style="width:100%;">
@@ -5187,6 +5202,7 @@
           </button>
           <button class="btn-secondary" style="font-size:14px;padding:5px 14px;" onclick="openIcrForm()">📝 Request Channel</button>
           <button class="btn-secondary" id="svbtn-printday" style="font-size:14px;padding:5px 14px;" onclick="printScheduleDay()">🖨 Print Day</button>
+          <button class="btn-secondary" style="font-size:14px;padding:5px 14px;" onclick="openCalendarSubscribe()">📅 Add to Calendar</button>
           <button class="btn-primary" style="font-size:14px;padding:5px 14px;" onclick="openSchedModal(null)">+ New Reservation</button>
         </div>
       </div>
@@ -6430,6 +6446,15 @@
               <span id="viewerConfigStatus" style="font-size:14px;color:var(--text-dim);font-family:var(--font-data);"></span>
             </div>
           </div>
+        </div>
+
+        <!-- Push alert setup -->
+        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
+          <div style="padding:12px 18px;border-bottom:1px solid var(--border);">
+            <div style="font-family:var(--font-data);font-size:16px;font-weight:700;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.08em;">📱 Phone &amp; Desktop Alerts</div>
+            <div style="font-size:14px;color:var(--text-dim);margin-top:4px;">One-time setup. After this, each person turns alerts on for their own device under Notification Settings.</div>
+          </div>
+          <div id="pushAdminBody" style="padding:16px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--text-secondary);">Checking…</div>
         </div>
 
         <!-- Two-step sign-in for the signed-in admin -->
@@ -12861,6 +12886,112 @@ function openNotifSettings() {
   const emailEl = document.getElementById('emailNotifAddress');
   if (emailEl) emailEl.value = notifSettings.emailAddress || '';
   document.getElementById('notifSettingsModal').classList.add('open');
+  refreshPushUI();
+}
+
+// ── PHONE / DESKTOP PUSH ALERTS ──
+// The browser subscription goes in push_subscriptions (migration 004);
+// database triggers hand alerts to the send-push Edge Function.
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function b64urlToBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function bytesToB64url(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function selectedPushTopics() {
+  return [...document.querySelectorAll('[data-push-topic]')].filter(el => el.checked).map(el => el.dataset.pushTopic);
+}
+async function currentPushSubscription() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function refreshPushUI() {
+  const btn = document.getElementById('pushToggleBtn');
+  const st  = document.getElementById('pushStatus');
+  if (!btn || !st) return;
+  if (!pushSupported()) { btn.disabled = true; st.textContent = 'This browser can\'t receive alerts.'; return; }
+  btn.disabled = false;
+  const sub = await currentPushSubscription().catch(() => null);
+  if (sub) {
+    btn.textContent = 'Turn off alerts on this device'; btn.className = 'btn-secondary';
+    st.textContent = '✓ On for this device';
+    try {
+      const { data } = await sb.from('push_subscriptions').select('topics').eq('endpoint', sub.endpoint).maybeSingle();
+      if (data && Array.isArray(data.topics)) document.querySelectorAll('[data-push-topic]').forEach(el => { el.checked = data.topics.includes(el.dataset.pushTopic); });
+    } catch(e) {}
+  } else {
+    btn.textContent = 'Turn on alerts on this device'; btn.className = 'btn-primary';
+    st.textContent = Notification.permission === 'denied' ? 'Alerts are blocked in this browser\'s site settings.' : '';
+  }
+}
+async function togglePushAlerts() {
+  const st = document.getElementById('pushStatus');
+  const say = t => { if (st) st.textContent = t; };
+  try {
+    const existing = await currentPushSubscription();
+    if (existing) {
+      await sb.from('push_subscriptions').delete().eq('endpoint', existing.endpoint);
+      await existing.unsubscribe();
+      say('Turned off.');
+      return refreshPushUI();
+    }
+    const { data: key, error } = await sb.rpc('get_push_public_key');
+    if (error || !key) { say(rpcMissing(error) || !key ? 'Alerts aren\'t set up yet. An admin needs to finish setup in Admin → System.' : '⚠ ' + error.message); return; }
+    if ((await Notification.requestPermission()) !== 'granted') { say('Alerts were not allowed.'); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) });
+    const j = sub.toJSON();
+    const { error: upErr } = await sb.from('push_subscriptions').upsert({
+      endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+      user_id: currentUser?.id, agency_id: agencyId() != null ? String(agencyId()) : null,
+      topics: selectedPushTopics(),
+    });
+    if (upErr) { await sub.unsubscribe(); say('⚠ Could not save: ' + upErr.message); return; }
+    say('✓ On for this device');
+    refreshPushUI();
+  } catch(e) { say('⚠ ' + e.message); }
+}
+async function savePushTopics() {
+  const sub = await currentPushSubscription().catch(() => null);
+  if (!sub) return;
+  const { error } = await sb.from('push_subscriptions').update({ topics: selectedPushTopics() }).eq('endpoint', sub.endpoint);
+  const st = document.getElementById('pushStatus');
+  if (st) st.textContent = error ? '⚠ ' + error.message : '✓ Saved';
+}
+
+// Admin → System: make the alert keys once. The private half goes to
+// the database, where only the send-push Edge Function can read it.
+async function renderPushAdminCard() {
+  const el = document.getElementById('pushAdminBody');
+  if (!el) return;
+  try {
+    const { data: key, error } = await sb.rpc('get_push_public_key');
+    if (error) { el.textContent = rpcMissing(error) ? 'Needs database step 4 (see the setup steps).' : '⚠ ' + error.message; return; }
+    el.innerHTML = key
+      ? `<span style="color:var(--status-available);font-weight:600;">✓ Alert keys are set</span>
+         <button class="btn-secondary" style="font-size:14px;" onclick="generatePushKeys(true)">Make new keys</button>
+         <span style="font-size:12px;color:var(--text-dim);">Making new keys turns alerts off on every device until people turn them back on.</span>`
+      : `<span style="color:var(--status-reserved);font-weight:600;">Not set up</span>
+         <button class="btn-primary" style="font-size:14px;" onclick="generatePushKeys(false)">Set up alert keys</button>`;
+  } catch(e) { el.textContent = '⚠ ' + e.message; }
+}
+async function generatePushKeys(replacing) {
+  if (replacing && !(await themedConfirm('Make new alert keys? Everyone will need to turn alerts back on.', { confirmText: 'Make new keys' }))) return;
+  try {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const pub = bytesToB64url(await crypto.subtle.exportKey('raw', pair.publicKey));
+    const priv = (await crypto.subtle.exportKey('jwk', pair.privateKey)).d;
+    const { error } = await sb.rpc('set_push_keys', { p_public: pub, p_private: priv });
+    if (error) { themedAlert('Could not save the keys: ' + error.message); return; }
+    logEvent('admin', 'Push Alert Keys Set', replacing ? 'New keys made' : 'Keys made');
+    renderPushAdminCard();
+  } catch(e) { themedAlert('Could not make keys: ' + e.message); }
 }
 
 function closeNotifSettings() {
@@ -15518,6 +15649,7 @@ async function renderAdminSystem() {
   // Pre-populate viewer config form
   loadViewerConfigUI();
   renderMfaCard();
+  renderPushAdminCard();
 
   // Notification summary
   const notifEl = document.getElementById('adminNotifSummary');
@@ -17301,6 +17433,71 @@ function setSchedView(v) {
   document.getElementById('svbtn-list')?.classList.toggle('active',  v === 'list');
   document.getElementById('svbtn-month')?.classList.toggle('active', v === 'month');
   renderSchedule();
+}
+
+// ── CALENDAR FEED / .ICS DOWNLOAD ──
+// The live feed is served by the "calendar" Edge Function (migration 004)
+// using a secret link per agency. The download works with no setup.
+function reservationsToICS(list) {
+  const esc = v => String(v ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const st = d => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const now = st(new Date());
+  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//WARDEN//Reservations//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:WARDEN Reservations'];
+  list.forEach(r => {
+    if (!r.start || !r.end) return;
+    const chans = (r.channelIds || []).map(id => channels.find(c => String(c.id) === String(id))?.designator).filter(Boolean).join(', ') || r.channelDesignator;
+    const desc = [chans && `Channels: ${chans}`, r.requestor && `Requestor: ${r.requestor}`, r.agency && `Agency: ${r.agency}`, r.coml && `COML: ${r.coml}`, r.notes].filter(Boolean).join('\n');
+    out.push('BEGIN:VEVENT', `UID:warden-res-${r.id}@warden`, `DTSTAMP:${now}`, `DTSTART:${st(r.start)}`, `DTEND:${st(r.end)}`,
+      `SUMMARY:${esc(r.title || 'Reservation')}`, `DESCRIPTION:${esc(desc)}`);
+    const where = [r.street, r.city].filter(Boolean).join(', ');
+    if (where) out.push(`LOCATION:${esc(where)}`);
+    out.push('END:VEVENT');
+  });
+  out.push('END:VCALENDAR');
+  return out.join('\r\n') + '\r\n';
+}
+function downloadReservationsICS() {
+  const cutoff = Date.now() - 86400000;
+  const list = reservations.filter(r => new Date(r.end).getTime() >= cutoff);
+  const blob = new Blob([reservationsToICS(list)], { type: 'text/calendar' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `warden-reservations-${new Date().toLocaleDateString('en-CA')}.ics`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function openCalendarSubscribe(reset = false) {
+  let feedUrl = null, note = '';
+  try {
+    const { data, error } = await sb.rpc('get_calendar_feed_token', { p_agency: agencyId() != null ? String(agencyId()) : '', p_reset: reset });
+    if (!error && data) feedUrl = `${SUPABASE_URL}/functions/v1/calendar?token=${data}`;
+    else note = rpcMissing(error) ? 'The live calendar link needs database step 4 and the calendar function (see the setup steps). You can still download a file below.' : (error ? error.message : '');
+  } catch(e) { note = e.message; }
+  document.getElementById('calSubOverlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open'; overlay.id = 'calSubOverlay';
+  overlay.innerHTML = `<div class="modal" style="max-width:520px;" role="dialog" aria-modal="true" aria-labelledby="calSubTitle">
+    <div class="modal-header"><div class="modal-title" id="calSubTitle">📅 Reservations in your calendar</div>
+      <button class="modal-close" aria-label="Close" onclick="document.getElementById('calSubOverlay').remove()">✕</button></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:14px;color:var(--text-secondary);line-height:1.6;">
+      ${feedUrl ? `
+        <div><strong>Subscribe once</strong> and reservations keep showing up on their own (calendar apps refresh every few hours).</div>
+        <input class="form-input" id="calSubUrl" readonly value="${escHtml(feedUrl)}" onclick="this.select()" style="font-family:var(--font-data);font-size:12px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-primary" style="font-size:14px;" onclick="navigator.clipboard.writeText(document.getElementById('calSubUrl').value).then(()=>pushNotification('available','📋 Calendar link copied'))">Copy link</button>
+          <a class="btn-secondary" style="font-size:14px;text-decoration:none;" href="${escHtml(feedUrl.replace(/^https:/, 'webcal:'))}">Open in calendar app</a>
+          <button class="btn-secondary" style="font-size:14px;color:var(--status-active);" onclick="resetCalendarLink()">Reset link</button>
+        </div>
+        <div style="font-size:13px;color:var(--text-dim);"><strong>Outlook:</strong> Add calendar → Subscribe from web. <strong>Google:</strong> Other calendars → + → From URL. <strong>iPhone:</strong> tap "Open in calendar app". Anyone with this link can see reservation titles and times; reset it if it's shared by mistake.</div>`
+      : `<div style="color:var(--status-reserved);">${escHtml(note || 'The live calendar link is not available.')}</div>`}
+      <div style="border-top:1px solid var(--border);padding-top:12px;"><strong>Or download a one-time copy</strong> of current and upcoming reservations.</div>
+      <div><button class="btn-secondary" style="font-size:14px;" onclick="downloadReservationsICS()">⬇ Download .ics file</button></div>
+    </div></div>`;
+  document.body.appendChild(overlay);
+}
+async function resetCalendarLink() {
+  if (!(await themedConfirm('Reset the calendar link? Anyone subscribed with the old link (including you) will need the new one.', { confirmText: 'Reset' }))) return;
+  openCalendarSubscribe(true);
 }
 
 function renderSchedule() {
