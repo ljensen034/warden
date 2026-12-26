@@ -52,7 +52,9 @@ self.addEventListener('activate', event => {
 self.addEventListener('message', event => {
   const type = event.data && event.data.type;
   if (type === 'SKIP_WAITING') self.skipWaiting();
-  if (type === 'CLEAR_DATA') event.waitUntil(caches.delete(DATA_CACHE));
+  // Live and beta share one sign-in, so signing out of either clears both copies' saved data.
+  if (type === 'CLEAR_DATA') event.waitUntil(caches.keys().then(keys =>
+    Promise.all(keys.filter(k => k.startsWith('warden-data')).map(k => caches.delete(k)))));
 });
 
 function isSupabaseRead(url, request) {

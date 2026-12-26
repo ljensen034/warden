@@ -28807,8 +28807,8 @@ function clearOfflineDataCache() {
     if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_DATA' });
     }
-    // Same name the worker uses: 'warden-data@' + its scope (this page's folder).
-    if (window.caches) caches.delete('warden-data@' + new URL('./', location.href).href);
+    // Every copy's saved data (live and /beta/ share one sign-in).
+    if (window.caches) caches.keys().then(keys => keys.filter(k => k.startsWith('warden-data')).forEach(k => caches.delete(k)));
   } catch(e) {}
 }
 
