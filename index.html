@@ -3040,6 +3040,7 @@
   }
 
   /* ── RADIO INVENTORY ── */
+  kbd.kbd { font-family: var(--font-data); font-size: 12px; padding: 2px 7px; border: 1px solid var(--border-lit, var(--border)); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-deep); color: var(--text-primary); }
   .offline-banner {
     position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 99997;
     background: var(--status-reserved); color: #111; font-size: 14px; line-height: 1.4;
@@ -4442,7 +4443,7 @@
         </div>
       </div>
 
-      <div class="notif-settings-section">
+      <div class="notif-settings-section" data-feature="push_alerts" style="display:none;">
         <div class="notif-settings-label">📱 Phone &amp; Desktop Alerts</div>
         <div style="font-size:13px;color:var(--text-dim);line-height:1.5;margin-bottom:10px;">Alerts arrive even when WARDEN is closed. On iPhone, first add WARDEN to your Home Screen (Share → Add to Home Screen) and turn alerts on from there.</div>
         <div id="pushTopics" style="display:flex;flex-direction:column;gap:2px;margin-bottom:10px;">
@@ -4888,6 +4889,17 @@
         </div>
         <span class="theme-check" style="display:none;" id="check-nightvision">✓</span>
       </div>
+      <div class="theme-option" data-theme="auto" data-feature="auto_theme" style="display:none;" onclick="setTheme('auto',this)">
+        <div class="theme-swatch">
+          <span style="background:#f0f2f5;border:1px solid #d0d8e4;"></span>
+          <span style="background:#0b0e13;border:1px solid #232c3d;"></span>
+          <span style="background:#3b8fdc;"></span>
+        </div>
+        <div class="theme-option-info">
+          <div class="theme-option-name">Auto (Day by daylight)</div>
+        </div>
+        <span class="theme-check" style="display:none;" id="check-auto">✓</span>
+      </div>
     </div>
   </div>
   <div class="theme-switcher" id="modeSwitcher">
@@ -5202,7 +5214,7 @@
           </button>
           <button class="btn-secondary" style="font-size:14px;padding:5px 14px;" onclick="openIcrForm()">📝 Request Channel</button>
           <button class="btn-secondary" id="svbtn-printday" style="font-size:14px;padding:5px 14px;" onclick="printScheduleDay()">🖨 Print Day</button>
-          <button class="btn-secondary" style="font-size:14px;padding:5px 14px;" onclick="openCalendarSubscribe()">📅 Add to Calendar</button>
+          <button class="btn-secondary" data-feature="calendar_feed" style="font-size:14px;padding:5px 14px;display:none;" onclick="openCalendarSubscribe()">📅 Add to Calendar</button>
           <button class="btn-primary" style="font-size:14px;padding:5px 14px;" onclick="openSchedModal(null)">+ New Reservation</button>
         </div>
       </div>
@@ -5511,6 +5523,7 @@
             <button class="btn-secondary" onclick="jumpToInventoryImport()" title="Import radios from a CSV file">⬆ Import CSV</button>
             <button class="btn-secondary" style="font-size:14px;" onclick="openSystemIdImportModal()" title="Bulk import LARICS/ICI/CWIRS/CRIS system IDs from CSV">⬆ System IDs</button>
             <button class="btn-secondary" style="font-size:14px;" onclick="openControlTopBulkModal()" title="Paste or upload a list of serial numbers to mark control top replaced">⟲ Control Top by List</button>
+            <button class="btn-secondary" data-feature="qr_labels" style="font-size:14px;display:none;" onclick="openRadioScanner()" title="Scan a radio's QR label with this device's camera">📷 Scan</button>
             <button class="btn-primary"   id="invAddBtn"    style="font-size:14px;" onclick="openInventoryForm(null)">+ Add Radio</button>
           </div>
         </div>
@@ -5528,6 +5541,7 @@
           <button class="btn-secondary" style="font-size:14px;padding:4px 10px;" onclick="applyBulkControlTopReplaced(true)" title="Mark all selected radios as having a replaced control top">⟲ Mark Control Top Replaced</button>
           <button class="btn-secondary" style="font-size:14px;padding:4px 10px;" onclick="applyBulkControlTopReplaced(false)" title="Undo — clear the control top replaced flag">↩ Unmark</button>
           <button class="btn-secondary" style="font-size:14px;padding:4px 10px;" onclick="bulkSignOutSelected()">🖨 Sign Out Selected</button>
+          <button class="btn-secondary" data-feature="qr_labels" style="font-size:14px;padding:4px 10px;display:none;" onclick="printRadioQrLabels([...invBulkSelected])">🏷 Print QR Labels</button>
           <button class="btn-secondary" style="font-size:14px;padding:4px 10px;margin-left:auto;" onclick="toggleInventoryBulkMode()">Cancel</button>
         </div>
 
@@ -6449,7 +6463,7 @@
         </div>
 
         <!-- Push alert setup -->
-        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
+        <div data-feature="push_alerts" style="display:none;background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
           <div style="padding:12px 18px;border-bottom:1px solid var(--border);">
             <div style="font-family:var(--font-data);font-size:16px;font-weight:700;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.08em;">📱 Phone &amp; Desktop Alerts</div>
             <div style="font-size:14px;color:var(--text-dim);margin-top:4px;">One-time setup. After this, each person turns alerts on for their own device under Notification Settings.</div>
@@ -6458,7 +6472,7 @@
         </div>
 
         <!-- Two-step sign-in for the signed-in admin -->
-        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
+        <div data-feature="two_step_signin" style="display:none;background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
           <div style="padding:12px 18px;border-bottom:1px solid var(--border);">
             <div style="font-family:var(--font-data);font-size:16px;font-weight:700;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.08em;">🔐 Two-Step Sign-In (your account)</div>
             <div style="font-size:14px;color:var(--text-dim);margin-top:4px;">After your password, WARDEN asks for a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, etc.).</div>
@@ -8172,7 +8186,7 @@ async function openImpactDashboard() {
   }
 
   // ── 6b. Radios overdue ──
-  if (invTrackingSupported) {
+  if (featDueBack()) {
     const items = inventory.filter(r => radioIsOverdue(r)).map(r =>
       `${r.serial_number || '(no serial)'} — ${r.assigned_unit || r.assigned_person || 'unknown'}, was due ${fmtDueBack(r.due_back)}`);
     tiles.push({ icon:'⏰', title:'Radios Overdue', items, action:()=>{closeImpactDashboard();switchMainTab('inventory');const sel=document.getElementById('invStatusFilter');if(sel){sel.value='overdue';renderInventory();}} });
@@ -10329,6 +10343,7 @@ async function confirmIcrDeny() {
 // THEME SWITCHER
 // ─────────────────────────────────────────────
 const THEMES = {
+  auto:        { icon: '🌗', label: 'Auto' },
   night:       { icon: '🌙', label: 'Night Mode'   },
   day:         { icon: '☀️',  label: 'Day Mode'     },
   nightvision: { icon: '🟢', label: 'Night Vision' },
@@ -10345,6 +10360,16 @@ const MODES = {
 let currentTheme = 'night';
 
 function setTheme(name, el) {
+  if (name === 'auto') {
+    Object.keys(THEMES).forEach(t => { const chk = document.getElementById(`check-${t}`); if (chk) chk.style.display = (t === 'auto') ? 'block' : 'none'; });
+    document.querySelectorAll('#themeDropdown .theme-option').forEach(o => o.classList.toggle('active', o === el));
+    currentTheme = 'auto';
+    startAutoTheme();
+    closeThemeDropdown();
+    try { localStorage.setItem('warden_theme', 'auto'); } catch(e) {}
+    return;
+  }
+  stopAutoTheme();
   // Remove old theme attr
   document.documentElement.removeAttribute('data-theme');
   if (name !== 'night') document.documentElement.setAttribute('data-theme', name);
@@ -10372,6 +10397,7 @@ function setTheme(name, el) {
 
 function toggleThemeDropdown(e) {
   e.stopPropagation();
+  applyFeatureVisibility();
   document.getElementById('themeDropdown').classList.toggle('open');
 }
 
@@ -10565,7 +10591,7 @@ async function turnOffMfa(factorId) {
 
 // Admins without two-step sign-in get a gentle reminder, at most once a week.
 async function maybeNudgeAdminMfa() {
-  if (!currentUser || currentUser.role !== 'admin' || !sb.auth.mfa) return;
+  if (!currentUser || currentUser.role !== 'admin' || !sb.auth.mfa || !wardenFeature('two_step_signin')) return;
   try {
     const key = 'warden_mfa_nudge_' + currentUser.id;
     const last = Number(localStorage.getItem(key) || 0);
@@ -12886,7 +12912,8 @@ function openNotifSettings() {
   const emailEl = document.getElementById('emailNotifAddress');
   if (emailEl) emailEl.value = notifSettings.emailAddress || '';
   document.getElementById('notifSettingsModal').classList.add('open');
-  refreshPushUI();
+  applyFeatureVisibility();
+  if (wardenFeature('push_alerts')) refreshPushUI();
 }
 
 // ── PHONE / DESKTOP PUSH ALERTS ──
@@ -14471,6 +14498,7 @@ function switchMainTab(tab) {
   if (currentUser && PAGE_LABELS[tab]) {
     logEvent('nav', 'Page Visit', PAGE_LABELS[tab], { tab, user: currentUser.name });
   }
+  pushRoute(routeFor(tab));
 }
 
 // ── Debounced search logging ──
@@ -15648,8 +15676,9 @@ async function renderAdminSystem() {
   await renderAdminNotices();
   // Pre-populate viewer config form
   loadViewerConfigUI();
-  renderMfaCard();
-  renderPushAdminCard();
+  applyFeatureVisibility();
+  if (wardenFeature('two_step_signin')) renderMfaCard();
+  if (wardenFeature('push_alerts')) renderPushAdminCard();
 
   // Notification summary
   const notifEl = document.getElementById('adminNotifSummary');
@@ -17174,6 +17203,10 @@ function generateChannelUsageReport(filters = {}) {
 // (checklist/select only — called fresh each time the modal opens so
 // options always reflect current data).
 const REPORT_FILTER_SPECS = {
+  ics217a: [
+    { key:'incident', type:'select', label:'Incident (blank = every channel)', optionsFn: () => incidents.filter(i => i.status !== 'closed').map(i => ({ value:String(i.id), label:i.name })) },
+    { key:'status', type:'checklist', label:'Channel status', optionsFn: () => [{value:'available',label:'Available'},{value:'reserved',label:'Reserved'},{value:'active',label:'In Use'}] },
+  ],
   availability: [
     { key:'status', type:'checklist', label:'Status', optionsFn: () => INV_STATUS_KEYS.map(k => ({ value:k, label:INV_STATUS_LABELS[k] })) },
     { key:'model',  type:'select', label:'Model', optionsFn: () => [...new Set(inventory.map(r=>r.radio_model).filter(Boolean))].sort().map(m => ({ value:m, label:m })) },
@@ -17227,13 +17260,14 @@ const REPORTS_CATALOG = [
   { id:'sites',        icon:'🗼', title:'Sites Directory', desc:'All repeater, tower, and infrastructure sites.', fn:'generateSitesReport' },
   { id:'fullinv',      icon:'📦', title:'Full Radio Inventory', desc:'Every radio on file, one row each.', fn:'generateFullInventoryReport' },
   { id:'uas',          icon:'🛸', title:'UAS Fleet Status', desc:'Aircraft roster with maintenance due dates.', fn:'generateUasFleetReport' },
+  { id:'ics217a',      icon:'📡', title:'ICS 217A — Communications Resource Availability', desc:'The channel list as an ICS 217A worksheet, for the whole plan or one incident.', fn:'generateICS217AReport', feature:'ics217a' },
   { id:'chusage',      icon:'📊', title:'Channel Usage', desc:'How often each channel was booked via Reservations or Incidents. Scheduling activity, not real radio airtime — WARDEN has no transmission telemetry.', fn:'generateChannelUsageReport' },
 ];
 
 function renderReportsCatalog() {
   const el = document.getElementById('reportsCatalogGrid');
   if (!el) return;
-  el.innerHTML = REPORTS_CATALOG.map(r => `
+  el.innerHTML = REPORTS_CATALOG.filter(r => !r.feature || wardenFeature(r.feature)).map(r => `
     <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:10px;">
       <div style="display:flex;align-items:center;gap:10px;">
         <span style="font-size:22px;">${r.icon}</span>
@@ -17501,6 +17535,7 @@ async function resetCalendarLink() {
 }
 
 function renderSchedule() {
+  applyFeatureVisibility();
   if (schedViewMode === 'week')       renderSchedWeek();
   else if (schedViewMode === 'month') renderSchedMonth();
   else                                renderSchedList();
@@ -18788,7 +18823,7 @@ setInterval(checkOverdueResources, 60000);
 // app runs this, so emailing would send one per open tab.)
 const _radioOverdueNotified = new Set();
 function checkOverdueRadios() {
-  if (!invTrackingSupported) return;
+  if (!featDueBack()) return;
   const now = Date.now();
   inventory.forEach(r => {
     const key = String(r.id);
@@ -20712,22 +20747,35 @@ async function probeInventoryTrackingColumns() {
 }
 // Called when a form that holds these fields opens (not at probe time:
 // the probe can finish before the page's later markup has been parsed).
-function applyInvTrackingVisibility() {
-  document.querySelectorAll('.inv-tracking-only').forEach(el => { el.style.display = invTrackingSupported ? '' : 'none'; });
+function applyInvTrackingVisibility() { applyFeatureVisibility(); }
+// Elements marked data-feature="key" show only while that feature's
+// switch is on for this agency (and, for radio fields, the database
+// columns exist).
+function applyFeatureVisibility() {
+  document.querySelectorAll('[data-feature]').forEach(el => {
+    let on = wardenFeature(el.dataset.feature);
+    if (el.classList.contains('inv-tracking-only')) on = on && invTrackingSupported;
+    el.style.display = on ? '' : 'none';
+  });
 }
+function featDueBack() { return invTrackingSupported && wardenFeature('radio_due_back'); }
+function featService() { return invTrackingSupported && wardenFeature('radio_service'); }
 
 // A radio counts as out with someone while it's Signed Out or Assigned.
 function radioIsOut(r) { return r.status === 'signed-out' || r.status === 'assigned'; }
 function radioIsOverdue(r, nowMs = Date.now()) {
+  if (!featDueBack()) return false;
   return !!(r && r.due_back && radioIsOut(r) && new Date(r.due_back).getTime() < nowMs);
 }
 // Service is "due" from 14 days ahead onward; warranty is flagged in
 // the 60 days before it runs out.
 function radioServiceDue(r) {
+  if (!featService()) return false;
   const d = r && r.next_service_date ? daysUntil(r.next_service_date) : null;
   return d != null && d <= 14 && r.status !== 'retired';
 }
 function radioWarrantyEnding(r) {
+  if (!featService()) return false;
   const d = r && r.warranty_expires ? daysUntil(r.warranty_expires) : null;
   return d != null && d >= 0 && d <= 60 && r.status !== 'retired';
 }
@@ -22963,16 +23011,15 @@ function renderInventory() {
     const lostStolenOpt = document.createElement('option');
     lostStolenOpt.value = 'lost-stolen'; lostStolenOpt.textContent = '🚨 Lost / Stolen';
     statusSel.appendChild(lostStolenOpt);
-    if (invTrackingSupported) {
-      [['overdue','⏰ Overdue'],['service-due','🔧 Service Due']].forEach(([v,t]) => {
-        const o = document.createElement('option'); o.value = v; o.textContent = t; statusSel.appendChild(o);
-      });
-    }
+    [['overdue','⏰ Overdue','radio_due_back'],['service-due','🔧 Service Due','radio_service']].forEach(([v,t,f]) => {
+      const o = document.createElement('option'); o.value = v; o.textContent = t; o.dataset.feature = f; o.classList.add('inv-tracking-only'); statusSel.appendChild(o);
+    });
     radioStatuses.forEach(s => {
       const o = document.createElement('option'); o.value = s.key; o.textContent = s.label;
       statusSel.appendChild(o);
     });
   }
+  applyFeatureVisibility();
   // Populate model filter
   const modelSel = document.getElementById('invModelFilter');
   if (modelSel && modelSel.options.length <= 1) {
@@ -23129,9 +23176,9 @@ async function openInventoryModal(id) {
       ${field('Assigned Unit / Person', r.assigned_unit || r.assigned_person)}
       ${field('CAD ID Display', r.cad_id_display)}
       ${field('Purchase Date', fmtDate(r.purchase_date))}
-      ${r.due_back && radioIsOut(r) ? `<div><div style="font-family:var(--font-data);font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;margin-bottom:3px;">Due Back</div><div style="font-size:14px;color:${radioIsOverdue(r)?'var(--status-active)':'var(--text-secondary)'};font-weight:${radioIsOverdue(r)?'700':'400'};">${escHtml(fmtDueBack(r.due_back))}${radioIsOverdue(r)?' — OVERDUE':''}</div></div>` : ''}
-      ${r.next_service_date ? field('Next Service Due', fmtDate(r.next_service_date + 'T12:00:00')) : ''}
-      ${r.warranty_expires ? field('Warranty Ends', fmtDate(r.warranty_expires + 'T12:00:00')) : ''}
+      ${featDueBack() && r.due_back && radioIsOut(r) ? `<div><div style="font-family:var(--font-data);font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;margin-bottom:3px;">Due Back</div><div style="font-size:14px;color:${radioIsOverdue(r)?'var(--status-active)':'var(--text-secondary)'};font-weight:${radioIsOverdue(r)?'700':'400'};">${escHtml(fmtDueBack(r.due_back))}${radioIsOverdue(r)?' — OVERDUE':''}</div></div>` : ''}
+      ${featService() && r.next_service_date ? field('Next Service Due', fmtDate(r.next_service_date + 'T12:00:00')) : ''}
+      ${featService() && r.warranty_expires ? field('Warranty Ends', fmtDate(r.warranty_expires + 'T12:00:00')) : ''}
     </div>
     ${r.notes ? `<div style="font-size:14px;color:var(--text-secondary);padding:10px 12px;background:var(--bg-deep);border-radius:var(--radius);line-height:1.6;margin-bottom:8px;">${escHtml(r.notes)}</div>` : ''}
     ${sysIdBlock}`;
@@ -23140,13 +23187,16 @@ async function openInventoryModal(id) {
   await loadMaintenanceForRadio(id);
   await renderRecordHistoryPanel('invFieldHistory', 'radio_inventory', id);
   document.getElementById('invNewNote').value = '';
+  applyFeatureVisibility();
   document.getElementById('inventoryModal').classList.add('open');
+  pushRoute('#/inventory/radio/' + encodeURIComponent(id));
   await logInventoryEvent('VIEW', r.serial_number, `Viewed by ${currentUser?.name||'Unknown'}`);
 }
 
 function closeInventoryModal() {
   document.getElementById('inventoryModal').classList.remove('open');
   currentInvId = null;
+  if (/^#\/inventory\/radio\//.test(location.hash)) replaceRoute('#/inventory');
 }
 
 async function loadCustodyForRadio(inventoryId) {
@@ -23982,7 +24032,7 @@ async function confirmSignOutAccessories() {
   if (!person) { errEl.textContent = 'Signed Out To is required.'; return; }
   if (empNumber && !/^\d{6}$/.test(empNumber)) { errEl.textContent = 'Employee # must be exactly 6 digits.'; return; }
 
-  const dueBackIso = invTrackingSupported ? localInputToIso(document.getElementById('soa-dueback')?.value) : null;
+  const dueBackIso = featDueBack() ? localInputToIso(document.getElementById('soa-dueback')?.value) : null;
   if (dueBackIso && new Date(dueBackIso).getTime() < Date.now()) { errEl.textContent = 'Due Back must be in the future.'; return; }
 
   const checked = signoutAccessories.filter((a, i) => document.getElementById(`soa-${i}`)?.checked).map(a => a.name);
@@ -24000,7 +24050,7 @@ async function confirmSignOutAccessories() {
     updated_at: new Date().toISOString(),
   };
   if (hasSignedOutStatus) updateRow.status = 'signed-out';
-  if (invTrackingSupported) updateRow.due_back = dueBackIso;
+  if (featDueBack()) updateRow.due_back = dueBackIso;
 
   let errors = 0;
   for (const id of ids) {
@@ -25439,6 +25489,7 @@ async function deleteIncident(id) {
 function openIncidentDetail(id) {
   // For now open the edit form — a future dedicated detail view can be added
   openIncidentForm(id);
+  if (id) pushRoute('#/incidents/' + encodeURIComponent(id));
 }
 
 function openIncidentForm(id) {
@@ -25993,6 +26044,10 @@ async function postLoginRouter() {
     checkOverdueRadios();
     showLandingPage();
     maybeAutoOpenLastModule();
+    // A link or QR code wins over "last module". Wait for the rest of the
+    // page's markup (the radio window etc.) if sign-in finished first.
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => applyRoute(), { once: true });
+    else applyRoute();
     updateIcrBadge();
     checkPendingRequestsPopup();
     maybeNudgeAdminMfa();
@@ -28076,6 +28131,330 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// ── FEATURE SWITCHES ──
+// New features stay hidden until they are switched on for an agency in
+// Admin (featureEnabled() comes from the release-switch system). Until
+// that system is on the page, every switched feature stays off.
+function wardenFeature(key) {
+  try { return typeof featureEnabled === 'function' ? !!featureEnabled(key) : false; }
+  catch(e) { return false; }
+}
+
+// Load a pinned third-party script only when a feature first needs it.
+const _scriptLoads = {};
+function loadScriptOnce(src, integrity) {
+  if (!_scriptLoads[src]) {
+    _scriptLoads[src] = new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src; el.integrity = integrity; el.crossOrigin = 'anonymous';
+      el.onload = resolve;
+      el.onerror = () => { delete _scriptLoads[src]; reject(new Error('Could not load ' + src.split('/').pop())); };
+      document.head.appendChild(el);
+    });
+  }
+  return _scriptLoads[src];
+}
+const QR_LIB   = ['https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', 'sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k'];
+const JSQR_LIB = ['https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'];
+
+// ── RADIO QR LABELS ──
+// Each label's QR code is a link to that radio in WARDEN, so any phone
+// camera can open it; the in-app scanner reads the same codes.
+function radioDeepLink(serial) {
+  return location.origin + location.pathname + '?radio=' + encodeURIComponent(serial);
+}
+async function printRadioQrLabels(idOrIds) {
+  const ids = Array.isArray(idOrIds) ? idOrIds : [...(idOrIds instanceof Set ? idOrIds : [idOrIds])];
+  const radios = ids.map(id => inventory.find(x => String(x.id) === String(id))).filter(r => r && r.serial_number);
+  if (!radios.length) { themedAlert('Choose at least one radio with a serial number.'); return; }
+  const win = window.open('', '_blank'); // open now, while the click still counts as a user action
+  try { await loadScriptOnce(...QR_LIB); }
+  catch(e) { if (win) win.close(); themedAlert(e.message + '. Check the connection and try again.'); return; }
+  const agency = currentAgency?.name || '';
+  const labels = radios.map(r => {
+    const qr = qrcode(0, 'M'); qr.addData(radioDeepLink(r.serial_number)); qr.make();
+    return `<div class="lbl">${qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true })}
+      <div class="txt"><div class="sn">${escHtml(r.serial_number)}</div>
+      <div class="sub">${escHtml([r.radio_model, r.radio_band].filter(Boolean).join(' · '))}</div>
+      ${r.mdc_id ? `<div class="sub">MDC ${escHtml(r.mdc_id)}</div>` : ''}
+      <div class="ag">${escHtml(agency)}</div></div></div>`;
+  }).join('');
+  if (!win) { themedAlert('Allow pop-ups for WARDEN to print labels.'); return; }
+  win.document.write(`<!DOCTYPE html><html><head><title>Radio QR Labels</title><style>
+    @page { margin: 0.4in; }
+    body { font-family: Arial, sans-serif; margin: 0; }
+    .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.12in; }
+    .lbl { display: flex; gap: 8px; align-items: center; border: 1px dashed #bbb; padding: 6px; height: 0.95in; break-inside: avoid; }
+    .lbl svg { width: 0.85in; height: 0.85in; flex-shrink: 0; }
+    .sn { font-family: monospace; font-weight: 700; font-size: 13px; word-break: break-all; }
+    .sub { font-size: 10px; color: #333; } .ag { font-size: 9px; color: #777; margin-top: 2px; }
+    .hint { font-size: 12px; color: #555; margin: 0 0 10px; } @media print { .hint { display: none; } }
+  </style></head><body><p class="hint">${radios.length} label(s). Print on plain paper or label stock, cut along the dashed lines.</p>
+  <div class="sheet">${labels}</div><scr` + `ipt>setTimeout(function(){window.print();},200);</scr` + `ipt></body></html>`);
+  win.document.close();
+  logInventoryEvent('QR_LABELS', radios.length === 1 ? radios[0].serial_number : null, `Printed ${radios.length} QR label(s)`);
+}
+
+// ── SCAN A RADIO ──
+let _scanStream = null, _scanTimer = null;
+function findRadioByScan(text) {
+  let key = String(text || '').trim();
+  try { const u = new URL(key); key = u.searchParams.get('radio') || key; } catch(e) {}
+  const k = key.toLowerCase();
+  return inventory.find(r => (r.serial_number || '').toLowerCase() === k)
+      || inventory.find(r => String(r.id) === key)
+      || inventory.find(r => (r.mdc_id || '').toLowerCase() === k);
+}
+async function openRadioScanner() {
+  closeRadioScanner();
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open'; overlay.id = 'radioScanOverlay';
+  overlay.innerHTML = `<div class="modal" style="max-width:460px;" role="dialog" aria-modal="true" aria-labelledby="radioScanTitle">
+    <div class="modal-header"><div class="modal-title" id="radioScanTitle">📷 Scan a radio</div>
+      <button class="modal-close" aria-label="Close" onclick="closeRadioScanner()">✕</button></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+      <video id="radioScanVideo" playsinline muted style="width:100%;border-radius:6px;background:#000;aspect-ratio:4/3;object-fit:cover;"></video>
+      <div id="radioScanStatus" role="status" style="font-size:14px;color:var(--text-dim);">Starting camera…</div>
+      <label class="form-label" for="radioScanManual">Or type a serial number</label>
+      <div style="display:flex;gap:8px;"><input class="form-input" id="radioScanManual" placeholder="Serial or MDC ID" style="flex:1;" onkeydown="if(event.key==='Enter')radioScanFound(this.value)">
+        <button class="btn-primary" onclick="radioScanFound(document.getElementById('radioScanManual').value)">Open</button></div>
+    </div></div>`;
+  document.body.appendChild(overlay);
+  const status = t => { const el = document.getElementById('radioScanStatus'); if (el) el.textContent = t; };
+  try {
+    _scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch(e) { status('Camera not available (' + e.message + '). Type the serial number instead.'); return; }
+  const video = document.getElementById('radioScanVideo');
+  if (!video) { closeRadioScanner(); return; }
+  video.srcObject = _scanStream; await video.play().catch(() => {});
+  let detect;
+  if ('BarcodeDetector' in window) {
+    const det = new BarcodeDetector({ formats: ['qr_code', 'code_128', 'code_39'] });
+    detect = async () => { const codes = await det.detect(video); return codes[0]?.rawValue || null; };
+  } else {
+    try { await loadScriptOnce(...JSQR_LIB); } catch(e) { status(e.message + '. Type the serial number instead.'); return; }
+    const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    detect = async () => {
+      if (!video.videoWidth) return null;
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data || null;
+    };
+  }
+  status('Point the camera at a radio\'s QR label.');
+  const tick = async () => {
+    if (!_scanStream) return;
+    try { const text = await detect(); if (text) { radioScanFound(text); return; } } catch(e) {}
+    _scanTimer = setTimeout(tick, 250);
+  };
+  tick();
+}
+function closeRadioScanner() {
+  clearTimeout(_scanTimer); _scanTimer = null;
+  if (_scanStream) { _scanStream.getTracks().forEach(t => t.stop()); _scanStream = null; }
+  document.getElementById('radioScanOverlay')?.remove();
+}
+function radioScanFound(text) {
+  const r = findRadioByScan(text);
+  if (!r) {
+    const el = document.getElementById('radioScanStatus');
+    if (el) el.textContent = `No radio found for "${String(text).slice(0, 60)}". Keep scanning or type the serial.`;
+    if (_scanStream) _scanTimer = setTimeout(() => openRadioScannerResume(), 1500);
+    return;
+  }
+  closeRadioScanner();
+  if (activeMainTab !== 'inventory') openModule('inventory');
+  openInventoryModal(r.id);
+}
+function openRadioScannerResume() {
+  // keep the camera running after a miss
+  const video = document.getElementById('radioScanVideo');
+  if (!video || !_scanStream) return;
+  const el = document.getElementById('radioScanStatus');
+  if (el) el.textContent = 'Point the camera at a radio\'s QR label.';
+}
+
+// ── ICS 217A — Communications Resource Availability Worksheet ──
+function generateICS217AReport(filters = {}) {
+  let list = channels.slice();
+  let incidentName = '';
+  if (filters.incident) {
+    const inc = incidents.find(i => String(i.id) === String(filters.incident));
+    if (inc) { incidentName = inc.name || ''; const ids = (inc.channel_ids || []).map(String); list = list.filter(c => ids.includes(String(c.id))); }
+  }
+  if (filters.status && filters.status.length) list = list.filter(c => filters.status.includes(c.status));
+  list.sort((a, b) => String(a.designator || '').localeCompare(String(b.designator || ''), undefined, { numeric: true }));
+  const now = new Date();
+  const prepared = now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' PT';
+  const rows = list.map((ch, i) => `<tr>
+    <td class="c">${i + 1}</td><td>${escHtml(ch.function && ch.function !== '—' ? ch.function : '')}</td>
+    <td>${escHtml(ch.designator || '')}</td><td>${escHtml(ch.troAssignment || (ch.agency !== '—' ? ch.agency : '') || '')}</td>
+    <td class="c">${escHtml(ch.freq || '')} ${escHtml(ch.bandwidth || '')}</td><td class="c">${escHtml(ch.rxTone || (ch.tone !== '—' ? ch.tone : '') || '')}</td>
+    <td class="c">${escHtml(ch.rxFreq && ch.rxFreq !== ch.freq ? ch.rxFreq : ch.freq || '')} ${escHtml(ch.bandwidth || '')}</td><td class="c">${escHtml(ch.txTone || '')}</td>
+    <td class="c">${escHtml(ch.adm || '')}</td><td>${escHtml(ch.notes || '')}</td></tr>`).join('');
+  const win = window.open('', '_blank');
+  if (!win) { themedAlert('Allow pop-ups for WARDEN to print the worksheet.'); return; }
+  win.document.write(`<!DOCTYPE html><html><head><title>ICS 217A${incidentName ? ' — ' + escHtml(incidentName) : ''}</title><style>
+    @page { size: landscape; margin: 0.4in; }
+    body { font-family: Arial, sans-serif; font-size: 11px; color: #000; margin: 0; }
+    h1 { font-size: 15px; margin: 0; } table { width: 100%; border-collapse: collapse; }
+    td, th { border: 1px solid #000; padding: 3px 5px; vertical-align: top; }
+    th { background: #eee; font-size: 10px; text-align: left; } .c { text-align: center; white-space: nowrap; }
+    .hdr td { height: 34px; } .lbl { font-size: 9px; font-weight: 700; display: block; margin-bottom: 2px; }
+  </style></head><body>
+  <table class="hdr"><tr>
+    <td style="width:34%;"><h1>COMMUNICATIONS RESOURCE AVAILABILITY WORKSHEET (ICS 217A)</h1></td>
+    <td><span class="lbl">1. Incident/Activity Name:</span>${escHtml(incidentName)}</td>
+    <td><span class="lbl">2. Date/Time Prepared:</span>${escHtml(prepared)}</td>
+    <td><span class="lbl">3. Operational Period:</span>&nbsp;</td></tr></table>
+  <table style="margin-top:-1px;"><thead><tr>
+    <th class="c">Ch #</th><th>Function</th><th>Channel Name / Trunked Radio System Talkgroup</th><th>Assignment</th>
+    <th class="c">RX Freq N or W</th><th class="c">RX Tone/NAC</th><th class="c">TX Freq N or W</th><th class="c">TX Tone/NAC</th>
+    <th class="c">Mode A, D or M</th><th>Remarks</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="10">No channels match.</td></tr>'}</tbody></table>
+  <table style="margin-top:-1px;"><tr><td><span class="lbl">4. Prepared by (Name / Position / Signature):</span>${escHtml(currentUser?.name || '')}</td>
+    <td style="width:30%;"><span class="lbl">ICS 217A</span>WARDEN · ${escHtml(currentAgency?.name || '')}</td></tr></table>
+  <scr` + `ipt>setTimeout(function(){window.print();},200);</scr` + `ipt></body></html>`);
+  win.document.close();
+  logEvent('system', 'ICS 217A Generated', `${list.length} channel(s)${incidentName ? ' — ' + incidentName : ''}`);
+}
+
+// ── KEYBOARD SHORTCUT HELP + TAB KEYS ──
+// Adds to the shortcuts above: ? shows this list, 1–9 jump to the
+// sidebar's items in order, B opens the Big Board.
+function sidebarTabsInOrder() {
+  return [...document.querySelectorAll('[id^="navitem-"]')]
+    .filter(el => el.offsetParent !== null)
+    .map(el => el.id.slice('navitem-'.length));
+}
+function openShortcutHelp() {
+  document.getElementById('shortcutHelpOverlay')?.remove();
+  const tabs = sidebarTabsInOrder().slice(0, 9);
+  const label = t => (document.getElementById('navitem-' + t)?.textContent || t).trim();
+  const row = (k, d) => `<tr><td style="padding:5px 12px 5px 0;white-space:nowrap;"><kbd class="kbd">${k}</kbd></td><td style="padding:5px 0;color:var(--text-secondary);">${d}</td></tr>`;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open'; overlay.id = 'shortcutHelpOverlay';
+  overlay.onclick = e => { if (e.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `<div class="modal" style="max-width:440px;" role="dialog" aria-modal="true" aria-labelledby="shortcutHelpTitle">
+    <div class="modal-header"><div class="modal-title" id="shortcutHelpTitle">⌨ Keyboard shortcuts</div>
+      <button class="modal-close" aria-label="Close" onclick="document.getElementById('shortcutHelpOverlay').remove()">✕</button></div>
+    <div class="modal-body"><table style="font-size:14px;border-collapse:collapse;">
+      ${row('Ctrl/⌘ K', 'Search everything')}${row('/', 'Search this page')}${row('N', 'New item on this page')}
+      ${row('B', 'Open the Big Board')}${row('Esc', 'Close a window')}${row('?', 'Show this list')}
+      ${tabs.map((t, i) => row(String(i + 1), escHtml(label(t)))).join('')}
+    </table></div></div>`;
+  document.body.appendChild(overlay);
+}
+document.addEventListener('keydown', function(e) {
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !currentUser) return;
+  if (document.querySelector('.modal-overlay.open') && e.key !== '?') return;
+  if (e.key === '?') { e.preventDefault(); openShortcutHelp(); return; }
+  if (/^[1-9]$/.test(e.key)) {
+    const t = sidebarTabsInOrder()[Number(e.key) - 1];
+    if (t) { e.preventDefault(); switchMainTab(t); }
+    return;
+  }
+  if ((e.key === 'b' || e.key === 'B') && typeof openBigBoard === 'function') {
+    const app = document.querySelector('.layout');
+    if (app && app.offsetParent !== null) { e.preventDefault(); openBigBoard(); }
+  }
+});
+
+// ── AUTOMATIC DAY / NIGHT THEME ──
+// "Auto" uses Day Mode between sunrise and sunset and Night Mode
+// otherwise, at the agency's area (Los Angeles), re-checked every few
+// minutes. NOAA's simplified sunrise equation; accurate to a few minutes.
+const AUTO_THEME_LAT = 34.05, AUTO_THEME_LON = -118.25;
+function sunTimesUTC(date, lat = AUTO_THEME_LAT, lon = AUTO_THEME_LON) {
+  const rad = Math.PI / 180;
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0);
+  const n = Math.floor((date.getTime() - start) / 86400000);
+  const g = 2 * Math.PI / 365 * (n - 1);
+  const eqt = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const ha = Math.acos(Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(decl)) - Math.tan(lat * rad) * Math.tan(decl)) / rad;
+  const midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  return { sunrise: midnight + (720 - 4 * (lon + ha) - eqt) * 60000, sunset: midnight + (720 - 4 * (lon - ha) - eqt) * 60000 };
+}
+function autoThemeName(now = new Date()) {
+  // Sun times for the Los Angeles calendar day (UTC date of local noon).
+  const laNoon = new Date(now.getTime() - 8 * 3600000);
+  const { sunrise, sunset } = sunTimesUTC(new Date(Date.UTC(laNoon.getUTCFullYear(), laNoon.getUTCMonth(), laNoon.getUTCDate(), 20)));
+  const t = now.getTime();
+  return t >= sunrise && t < sunset ? 'day' : 'night';
+}
+let _autoThemeTimer = null;
+function applyAutoTheme() {
+  const want = autoThemeName();
+  document.documentElement.removeAttribute('data-theme');
+  if (want !== 'night') document.documentElement.setAttribute('data-theme', want);
+  const lbl = document.getElementById('themeLabel');
+  if (lbl) lbl.textContent = 'Auto (' + (want === 'day' ? 'Day' : 'Night') + ')';
+  const ic = document.getElementById('themeIcon');
+  if (ic) ic.textContent = '🌗';
+}
+function startAutoTheme() {
+  stopAutoTheme();
+  applyAutoTheme();
+  _autoThemeTimer = setInterval(applyAutoTheme, 5 * 60 * 1000);
+}
+function stopAutoTheme() { if (_autoThemeTimer) { clearInterval(_autoThemeTimer); _autoThemeTimer = null; } }
+
+// ── LINKS AND THE BACK BUTTON ──
+// The address bar follows the page: #/inventory, #/inventory/radio/12,
+// #/incidents/5. Back and forward move between them, and a copied link
+// opens the same page (after sign-in). ?radio=SERIAL (from QR labels)
+// opens that radio.
+let _routeApplying = false;
+function routeFor(tab) { return '#/' + tab; }
+function pushRoute(hash) {
+  if (_routeApplying || !currentUser || location.hash === hash) return;
+  try { history.pushState({ warden: true }, '', location.pathname + location.search.replace(/([?&])radio=[^&]*&?/, '$1').replace(/[?&]$/, '') + hash); } catch(e) {}
+}
+function replaceRoute(hash) {
+  if (_routeApplying || !currentUser) return;
+  try { history.replaceState({ warden: true }, '', location.pathname + location.search + hash); } catch(e) {}
+}
+function canOpenTab(tab) {
+  if (tab === 'overview') return true;
+  const nav = document.getElementById('navitem-' + tab);
+  return !!(nav && getComputedStyle(nav).display !== 'none' && document.getElementById('view-' + tab));
+}
+function applyRoute() {
+  if (!currentUser) return false;
+  const params = new URLSearchParams(location.search);
+  const scanned = params.get('radio');
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  if (!scanned && !parts.length) return false;
+  _routeApplying = true;
+  try {
+    // Close whatever window is open, so Back from a radio returns to the list.
+    document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+    if (scanned) {
+      const r = findRadioByScan(scanned);
+      openModule('inventory');
+      if (r) openInventoryModal(r.id); else pushNotification('reserved', `No radio found for "${escHtml(scanned)}"`);
+      return true;
+    }
+    const [tab, kind, id] = parts;
+    if (!canOpenTab(tab)) return false;
+    if (typeof enterAppShell === 'function') enterAppShell();
+    if (activeMainTab !== tab) switchMainTab(tab);
+    if (tab === 'inventory' && kind === 'radio' && id) openInventoryModal(id);
+    if (tab === 'incidents' && kind && typeof openIncidentDetail === 'function') openIncidentDetail(kind);
+    return true;
+  } finally { _routeApplying = false; }
+}
+window.addEventListener('popstate', () => { applyRoute(); });
+function copyCurrentLink() {
+  navigator.clipboard.writeText(location.href)
+    .then(() => pushNotification('available', '🔗 Link copied'))
+    .catch(() => themedPrompt('Copy this link:', { title: 'Link', value: location.href, readOnly: true, okText: 'Done' }));
+}
+
 // ── OFFLINE MODE ──
 // sw.js keeps the last answer to every data query, so when the
 // connection drops the app keeps showing what this device last loaded.
@@ -29027,9 +29406,11 @@ updateOfflineBanner();
         <button class="btn-secondary" style="font-size:14px;" onclick="openInventoryForm(this.dataset.invId || currentInvId)" data-inv-id-holder>✏ Edit</button>
         <button class="btn-secondary" style="font-size:14px;" onclick="openStatusChangeModal()">⇄ Change Status</button>
         <button class="btn-secondary" style="font-size:14px;" onclick="openSignOutAccessoriesModal(currentInvId)">🖨 Sign-Out Slip</button>
+        <button class="btn-secondary" data-feature="qr_labels" style="font-size:14px;display:none;" onclick="printRadioQrLabels(currentInvId)">🏷 QR Label</button>
         <button class="btn-danger"    style="font-size:14px;" onclick="deleteInventoryRecord()">✕ Delete</button>
       </div>
-      <button class="btn-secondary" style="margin-left:auto;" onclick="closeInventoryModal()">Close</button>
+      <button class="btn-secondary" style="margin-left:auto;" onclick="copyCurrentLink()" title="Copy a link to this radio">🔗 Copy link</button>
+      <button class="btn-secondary" onclick="closeInventoryModal()">Close</button>
     </div>
   </div>
 </div>
@@ -29210,7 +29591,7 @@ updateOfflineBanner();
         </div>
       </div>
 
-      <div class="form-row inv-tracking-only" style="display:none;">
+      <div class="form-row inv-tracking-only" data-feature="radio_service" style="display:none;">
         <div class="form-field">
           <label class="form-label">Next Service Due</label>
           <input class="form-input" id="ie-next-service" type="date">
@@ -29220,7 +29601,7 @@ updateOfflineBanner();
           <input class="form-input" id="ie-warranty" type="date">
         </div>
       </div>
-      <div class="form-row single inv-tracking-only" style="display:none;">
+      <div class="form-row single inv-tracking-only" data-feature="radio_due_back" style="display:none;">
         <div class="form-field">
           <label class="form-label">Due Back <span style="font-weight:400;color:var(--text-dim);font-size:12px;text-transform:none;letter-spacing:0;">only while Signed Out or Assigned</span></label>
           <input class="form-input" id="ie-dueback" type="datetime-local">
@@ -29870,7 +30251,7 @@ updateOfflineBanner();
           <input class="form-input" id="soa-empnumber" inputmode="numeric" maxlength="6" placeholder="123456" style="font-family:var(--font-data);" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
         </div>
       </div>
-      <div class="form-row single inv-tracking-only" style="display:none;">
+      <div class="form-row single inv-tracking-only" data-feature="radio_due_back" style="display:none;">
         <div class="form-field">
           <label class="form-label">Due Back <span style="font-weight:400;color:var(--text-dim);font-size:12px;text-transform:none;letter-spacing:0;">optional</span></label>
           <input class="form-input" id="soa-dueback" type="datetime-local">
