@@ -3040,6 +3040,12 @@
   }
 
   /* ── RADIO INVENTORY ── */
+  .offline-banner {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 99997;
+    background: var(--status-reserved); color: #111; font-size: 14px; line-height: 1.4;
+    padding: 10px 16px; border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+    max-width: calc(100vw - 32px);
+  }
   .inv-flag { font-family: var(--font-data); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 3px; white-space: nowrap; }
   .inv-flag-overdue { color: var(--status-active); }
   .inv-flag-service { color: var(--status-reserved); }
@@ -10490,6 +10496,7 @@ async function doLogout() {
   // keeps listening (or re-subscribes twice on the next sign-in).
   try { await sb.removeAllChannels(); } catch(e) { console.warn('removeAllChannels:', e.message); }
   await sb.auth.signOut();
+  clearOfflineDataCache();
   currentUser = null;
   exitAppShell();
   // Clear remembered nav state — a different user (or a fresh session for
@@ -10782,7 +10789,11 @@ function goHome() {
 
 // ── CHECK EXISTING SESSION ON LOAD ──
 async function checkExistingSession() {
-  const { data: { session } } = await sb.auth.getSession();
+  let { data: { session } } = await sb.auth.getSession();
+  // Offline with an expired token: supabase-js can't refresh it, so it
+  // reports no session. Fall back to the saved one so the app can open
+  // in read-only offline mode with the data this device last loaded.
+  if (!session && !navigator.onLine) session = readStoredSessionForOffline();
   if (!session) return false;
 
   const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).single();
@@ -27642,6 +27653,57 @@ if ('serviceWorker' in navigator) {
     }, { once: true });
   });
 }
+
+// ── OFFLINE MODE ──
+// sw.js keeps the last answer to every data query, so when the
+// connection drops the app keeps showing what this device last loaded.
+// Saving needs the server, so a banner says changes won't go through
+// until the connection is back, and the data reloads once it is.
+function readStoredSessionForOffline() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!/^sb-.*-auth-token$/.test(k)) continue;
+      const v = JSON.parse(localStorage.getItem(k));
+      const sess = v && (v.currentSession || v);
+      if (sess && sess.user && sess.user.id) return sess;
+    }
+  } catch(e) {}
+  return null;
+}
+
+function clearOfflineDataCache() {
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_DATA' });
+    }
+    if (window.caches) caches.delete('warden-data');
+  } catch(e) {}
+}
+
+function updateOfflineBanner() {
+  const offline = !navigator.onLine;
+  let bar = document.getElementById('wardenOfflineBanner');
+  document.body.classList.toggle('is-offline', offline);
+  if (!offline) { if (bar) bar.remove(); return; }
+  if (bar) return;
+  bar = document.createElement('div');
+  bar.id = 'wardenOfflineBanner';
+  bar.setAttribute('role', 'status');
+  bar.className = 'offline-banner';
+  bar.innerHTML = '<strong>Offline.</strong> Showing the last data this device loaded. Changes can\'t be saved until the connection is back.';
+  document.body.appendChild(bar);
+}
+
+window.addEventListener('offline', updateOfflineBanner);
+window.addEventListener('online', () => {
+  updateOfflineBanner();
+  if (currentUser && typeof refreshAllAfterReconnect === 'function') {
+    loadInventory().then(() => { if (activeMainTab === 'inventory') renderInventory(); }).catch(() => {});
+    refreshAllAfterReconnect();
+  }
+});
+updateOfflineBanner();
 </script>
 
 <!-- ── USER ADMINISTRATION MODAL ── -->
