@@ -3040,6 +3040,15 @@
   }
 
   /* ── RADIO INVENTORY ── */
+
+  /* ── Accessibility: a visible focus ring for keyboard users everywhere ── */
+  :where(button, a, input, select, textarea, [tabindex], .theme-option, .module-card):focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
   kbd.kbd { font-family: var(--font-data); font-size: 12px; padding: 2px 7px; border: 1px solid var(--border-lit, var(--border)); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-deep); color: var(--text-primary); }
   .offline-banner {
     position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 99997;
@@ -13190,13 +13199,15 @@ function showToast(notif) {
   const toast = document.createElement('div');
   toast.className = 'notif-toast';
   toast.id = 'activeToast';
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
   toast.innerHTML = `
     <div class="toast-dot" style="background:${notif.color};box-shadow:0 0 6px ${notif.color};"></div>
     <div style="flex:1;">
       <div class="toast-text">${notif.text}</div>
       <div class="toast-meta">${notif.ts}</div>
     </div>
-    <button class="toast-close" onclick="this.parentElement.remove()">✕</button>
+    <button class="toast-close" aria-label="Dismiss" onclick="this.parentElement.remove()">✕</button>
   `;
   document.body.appendChild(toast);
   clearTimeout(toastTimeout);
@@ -18871,7 +18882,7 @@ function checkOverdueRadios() {
     if (radioIsOverdue(r, now)) {
       if (_radioOverdueNotified.has(key)) return;
       _radioOverdueNotified.add(key);
-      pushNotification('active', `⏰ Overdue radio: <span class="log-ch">${escHtml(r.serial_number || key)}</span> — ${escHtml(r.assigned_unit || r.assigned_person || 'unknown')} was due back ${escHtml(fmtDueBack(r.due_back))}`);
+      pushNotification('reserved', `⏰ Overdue radio: <span class="log-ch">${escHtml(r.serial_number || key)}</span> — ${escHtml(r.assigned_unit || r.assigned_person || 'unknown')} was due back ${escHtml(fmtDueBack(r.due_back))}`);
     } else {
       _radioOverdueNotified.delete(key);
     }
@@ -28495,6 +28506,111 @@ function copyCurrentLink() {
     .then(() => pushNotification('available', '🔗 Link copied'))
     .catch(() => themedPrompt('Copy this link:', { title: 'Link', value: location.href, readOnly: true, okText: 'Done' }));
 }
+
+// ── ACCESSIBILITY LAYER ──
+// Applied to the whole page (including windows built later) instead of
+// editing hundreds of buttons by hand:
+//  * every .modal is announced as a dialog with its title as its name;
+//  * opening one moves keyboard focus into it, Tab stays inside it, and
+//    closing it puts focus back where it was;
+//  * icon-only buttons (✕, ✏, 🗑 …) get a spoken name from their title
+//    or a sensible default; toggle switches take the name of their row;
+//  * clickable cards/rows built from <div onclick> become reachable by
+//    keyboard (Tab, then Enter or Space).
+const A11Y_ICON_NAMES = { '✕': 'Close', '×': 'Close', '✏': 'Edit', '✎': 'Edit', '🗑': 'Delete', '🖨': 'Print', '⬇': 'Download', '⬆': 'Upload', '↺': 'Refresh', '⟳': 'Refresh', '☰': 'Menu', '⋯': 'More', '🔍': 'Search', '⚙': 'Settings', '‹': 'Previous', '›': 'Next', '◀': 'Previous', '▶': 'Next', '📍': 'Look up location' };
+let _a11yIds = 0;
+function a11yEnhance(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('.modal:not([role])').forEach(m => {
+    m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+    const t = m.querySelector('.modal-title');
+    if (t) { if (!t.id) t.id = 'a11y-title-' + (++_a11yIds); m.setAttribute('aria-labelledby', t.id); }
+  });
+  root.querySelectorAll('button:not([aria-label])').forEach(b => {
+    const txt = (b.textContent || '').trim();
+    if (txt && /[A-Za-z0-9]/.test(txt)) return; // has readable words already
+    const name = b.getAttribute('title') || A11Y_ICON_NAMES[txt] || (b.classList.contains('modal-close') ? 'Close' : '');
+    if (name) b.setAttribute('aria-label', name);
+  });
+  root.querySelectorAll('.toggle-switch input:not([aria-label])').forEach(inp => {
+    const row = inp.closest('.notif-toggle-row') || inp.closest('.form-field') || inp.closest('label:not(.toggle-switch)') || inp.parentElement?.parentElement;
+    const name = row && row.querySelector('.notif-toggle-name, .form-label');
+    const fallback = !name && row ? [...row.querySelectorAll('div, span')].find(el => !el.contains(inp) && el.textContent.trim()) : null;
+    const text = (name || fallback)?.textContent.trim();
+    if (text) inp.setAttribute('aria-label', text);
+  });
+  root.querySelectorAll('div[onclick]:not([tabindex]):not(.modal-overlay), span[onclick]:not([tabindex])').forEach(el => {
+    if (el.closest('.modal-overlay') && el.classList.contains('modal-overlay')) return;
+    el.setAttribute('tabindex', '0');
+    if (!el.getAttribute('role')) el.setAttribute('role', 'button');
+  });
+}
+// Enter / Space on a keyboard-reachable <div onclick> acts like a click.
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.getAttribute && e.target.getAttribute('role') === 'button' && e.target.tagName !== 'BUTTON' && e.target.hasAttribute('onclick')) {
+    e.preventDefault(); e.target.click();
+  }
+});
+const A11Y_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const _a11yReturnFocus = new WeakMap();
+function a11yVisibleFocusables(container) {
+  return [...container.querySelectorAll(A11Y_FOCUSABLE)].filter(el => el.offsetParent !== null || el === document.activeElement);
+}
+function a11yOnModalOpen(overlay) {
+  _a11yReturnFocus.set(overlay, document.activeElement);
+  setTimeout(() => {
+    if (!overlay.classList.contains('open') || overlay.contains(document.activeElement)) return;
+    const modal = overlay.querySelector('.modal') || overlay;
+    const list = a11yVisibleFocusables(modal);
+    const first = list.find(el => !el.classList.contains('modal-close')) || list[0];
+    if (first) first.focus({ preventScroll: true });
+    else { modal.setAttribute('tabindex', '-1'); modal.focus({ preventScroll: true }); }
+  }, 30);
+}
+function a11yOnModalClose(overlay) {
+  const back = _a11yReturnFocus.get(overlay);
+  _a11yReturnFocus.delete(overlay);
+  if (back && document.contains(back) && !document.querySelector('.modal-overlay.open')) {
+    try { back.focus({ preventScroll: true }); } catch(e) {}
+  }
+}
+// Keep Tab inside the top-most open window.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const open = [...document.querySelectorAll('.modal-overlay.open')];
+  if (!open.length) return;
+  const top = open.reduce((a, b) => ((+getComputedStyle(b).zIndex || 0) >= (+getComputedStyle(a).zIndex || 0) ? b : a));
+  const list = a11yVisibleFocusables(top);
+  if (!list.length) return;
+  const first = list[0], last = list[list.length - 1];
+  if (!top.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+(function startA11yObserver() {
+  const run = () => {
+    a11yEnhance(document.body);
+    new MutationObserver(muts => {
+      const roots = new Set();
+      for (const m of muts) {
+        if (m.type === 'attributes' && m.target.classList && m.target.classList.contains('modal-overlay')) {
+          const wasOpen = (m.oldValue || '').split(/\s+/).includes('open');
+          const isOpen = m.target.classList.contains('open');
+          if (isOpen && !wasOpen) { a11yEnhance(m.target); a11yOnModalOpen(m.target); }
+          if (!isOpen && wasOpen) a11yOnModalClose(m.target);
+        }
+        if (m.type === 'childList' && m.addedNodes.length) {
+          roots.add(m.target); // one pass per changed container, however many rows it got
+          m.addedNodes.forEach(n => {
+            if (n.nodeType === 1 && n.classList && n.classList.contains('modal-overlay') && n.classList.contains('open')) a11yOnModalOpen(n);
+          });
+        }
+      }
+      roots.forEach(r => { if (document.contains(r)) a11yEnhance(r); });
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true }); else run();
+})();
 
 // ── OFFLINE MODE ──
 // sw.js keeps the last answer to every data query, so when the
