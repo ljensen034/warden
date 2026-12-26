@@ -7370,42 +7370,72 @@ async function refreshAllAfterReconnect() {
   } catch(e) { console.warn('refreshAllAfterReconnect:', e.message); }
 }
 
+// ── Live updates, one row at a time ──
+// Each realtime message carries the changed row, so apply just that row
+// instead of downloading the whole table again. Falls back to a full
+// reload if a message can't be applied (no id). Renders are batched so
+// a burst of changes (bulk edits) redraws once.
+function patchRows(list, payload, map = x => x) {
+  const id = payload?.new?.id ?? payload?.old?.id;
+  if (id == null) return null;
+  const out = list.filter(x => String(x.id) !== String(id));
+  if (payload.eventType !== 'DELETE') out.push(map(payload.new));
+  return out;
+}
+const _batchedRenders = {};
+function batchRender(key, fn, delay = 150) {
+  clearTimeout(_batchedRenders[key]);
+  _batchedRenders[key] = setTimeout(() => { delete _batchedRenders[key]; fn(); }, delay);
+}
+const byIdNumeric = (a, b) => (Number(a.id) - Number(b.id)) || String(a.id).localeCompare(String(b.id));
+
 function subscribeRealtime() {
   sb.channel('channels-changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'channels' }, async () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'channels' }, async (payload) => {
       if (bulkImportActive) return; // bulk CSV import does its own single reload+render at the end — reacting per-row here would mean thousands of redundant full-table fetches on a large file
-      const { data } = await sb.from('channels').select('*').order('id');
-      if (data) {
-        const newChannels = data.map(rowToChannel);
+      let newChannels = patchRows(channels, payload, rowToChannel);
+      if (newChannels) newChannels.sort(byIdNumeric);
+      else {
+        const { data } = await sb.from('channels').select('*').order('id');
+        newChannels = data ? data.map(rowToChannel) : null;
+      }
+      if (newChannels) {
         diffChannels(newChannels);
         channels = newChannels;
       }
       resetSyncTimer();
-      renderChannels();
-      if (selectedId) {
-        const still = channels.find(c => c.id === selectedId);
-        // If the channel detail modal is open, refresh it in place
-        const modalOpen = document.getElementById('channelDetailModal')?.classList.contains('open');
-        if (still && modalOpen) {
-          openChannelDetailModal(selectedId);
-        } else if (!still) {
-          selectedId = null;
-          document.getElementById('channelDetailModal')?.classList.remove('open');
-        }
-      }
-      // If the Big Board window is open, re-render and sync immediately
-      // so status changes appear in real time rather than waiting up to 1s
-      if (bigBoardWindow && !bigBoardWindow.closed) {
-        renderBigBoard();
-        const host = bigBoardWindow.document.getElementById('bb-host');
-        if (host) host._cachedBBHTML = null;
-        _bbSyncPausedUntil = 0;
-        _syncBigBoardToWindow();
-      }
-      fmScheduleRender();
+      batchRender('channels', onChannelsChangedRender, 50);
     })
     .subscribe(status => onRealtimeStatus('channels', status));
+  subscribeRealtimeRest();
+}
 
+function onChannelsChangedRender() {
+  renderChannels();
+  if (selectedId) {
+    const still = channels.find(c => c.id === selectedId);
+    // If the channel detail modal is open, refresh it in place
+    const modalOpen = document.getElementById('channelDetailModal')?.classList.contains('open');
+    if (still && modalOpen) {
+      openChannelDetailModal(selectedId);
+    } else if (!still) {
+      selectedId = null;
+      document.getElementById('channelDetailModal')?.classList.remove('open');
+    }
+  }
+  // If the Big Board window is open, re-render and sync immediately
+  // so status changes appear in real time rather than waiting up to 1s
+  if (bigBoardWindow && !bigBoardWindow.closed) {
+    renderBigBoard();
+    const host = bigBoardWindow.document.getElementById('bb-host');
+    if (host) host._cachedBBHTML = null;
+    _bbSyncPausedUntil = 0;
+    _syncBigBoardToWindow();
+  }
+  fmScheduleRender();
+}
+
+function subscribeRealtimeRest() {
   sb.channel('log-changes')
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'activity_log' }, payload => {
       const r = payload.new;
@@ -7420,12 +7450,15 @@ function subscribeRealtime() {
     .subscribe(status => onRealtimeStatus('log', status));
 
   sb.channel('talkgroups-changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'talkgroups' }, async () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'talkgroups' }, async (payload) => {
       if (bulkImportActive) return; // see channels-changes above
-      await loadTalkgroups();
-      if (activeMainTab === 'talkgroups') renderTalkgroups();
-      if (activeMainTab === 'overview')   renderOverview();
-      if (activeMainTab === 'admin')      renderAdminView();
+      const patched = patchRows(talkgroups, payload, rowToTalkgroup);
+      if (patched) talkgroups = patched.sort(byIdNumeric); else await loadTalkgroups();
+      batchRender('talkgroups', () => {
+        if (activeMainTab === 'talkgroups') renderTalkgroups();
+        if (activeMainTab === 'overview')   renderOverview();
+        if (activeMainTab === 'admin')      renderAdminView();
+      });
     })
     .subscribe(status => onRealtimeStatus('talkgroups', status));
 
@@ -7446,11 +7479,19 @@ function subscribeRealtime() {
     .subscribe(status => onRealtimeStatus('resources', status));
 
   sb.channel('inventory-changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'radio_inventory' }, async () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'radio_inventory' }, async (payload) => {
       if (bulkImportActive) return; // see channels-changes above — this is the one that was actually causing large imports to grind to a halt
-      await loadInventory();
-      if (activeMainTab === 'inventory') renderInventory();
-      if (activeMainTab === 'rid')       renderRidManager();
+      const patched = patchRows(inventory, payload);
+      if (patched) {
+        inventory = patched.sort((a, b) => String(a.serial_number || '').localeCompare(String(b.serial_number || '')));
+        window._inventoryCount  = inventory.length;
+        window._inventoryActive = inventory.filter(r => r.status === 'assigned' || r.status === 'signed-out').length;
+      } else await loadInventory();
+      batchRender('inventory', () => {
+        if (activeMainTab === 'inventory') renderInventory();
+        if (activeMainTab === 'rid')       renderRidManager();
+        checkOverdueRadios();
+      });
     })
     .subscribe(status => onRealtimeStatus('inventory', status));
 
