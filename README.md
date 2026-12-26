@@ -47,3 +47,23 @@ open tabs compare it against the live page to offer a refresh when a new
 build is out. Third-party libraries are loaded from CDNs pinned to exact
 versions with integrity hashes; when upgrading one, update its URL and hash
 together.
+
+## Test site and releases
+
+There are two copies of the site, built by `.github/workflows/pages.yml`
+(GitHub Pages source must be set to "GitHub Actions"):
+
+| Branch | Site | Who it's for |
+| --- | --- | --- |
+| `main` | https://ljensen034.github.io/warden/ | Every agency |
+| `beta` | https://ljensen034.github.io/warden/beta/ | Trying changes first |
+
+Changes are merged into `beta` first and tried on `/beta/` (it shows an
+orange "BETA TEST SITE" tag). When they're good, merge `beta` into `main`.
+Anything that lands on `main` directly is copied into `beta` automatically.
+Both sites use the same Supabase database and the same sign-in, so database
+changes still reach everyone at once.
+
+New features can also be released one agency at a time: wrap them in
+`featureEnabled('key')`, list the key in `FEATURE_FLAGS`, and switch them on
+per agency in Super Admin → Releases.

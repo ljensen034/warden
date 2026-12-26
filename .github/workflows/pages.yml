@@ -1,0 +1,109 @@
+# Publishes Warden to GitHub Pages as two sites from one repository:
+#
+#   main branch  ->  https://ljensen034.github.io/warden/        (live, every agency)
+#   beta branch  ->  https://ljensen034.github.io/warden/beta/   (test site)
+#
+# Changes go to the beta branch first, get tried on /beta/, then reach the
+# live site when beta is merged into main. Both sites use the same Supabase
+# database, so database changes still need care.
+#
+# Needs: Settings > Pages > Build and deployment > Source = "GitHub Actions".
+
+name: Publish site
+
+on:
+  push:
+    branches: [main, beta]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to create the beta branch and keep it up to date with main
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sync-beta:
+    # Anything that lands on main (including uploads on GitHub's website)
+    # is merged into beta too, so the test site is always "live + whatever
+    # is still being tested". If the two conflict, the merge is skipped and
+    # the log says so; beta then needs a manual merge.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create or update the beta branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git ls-remote --exit-code --heads origin beta >/dev/null; then
+            git push origin HEAD:refs/heads/beta
+            echo "Created the beta branch from main."
+            exit 0
+          fi
+          git fetch origin beta
+          git checkout -B beta origin/beta
+          if git merge --no-edit origin/main; then
+            git push origin beta
+          else
+            git merge --abort
+            echo "::warning::main and beta conflict, so beta was not updated. Merge main into beta by hand."
+          fi
+
+  build:
+    needs: sync-beta
+    if: always() && needs.sync-beta.result != 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - name: Get beta
+        id: beta
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: beta
+          path: beta
+      - name: Assemble the site
+        run: |
+          copy_site() {
+            mkdir -p "$2"
+            rsync -a --exclude '.git' --exclude '.github' --exclude 'tests' \
+              --exclude 'supabase' --exclude 'README.md' "$1/" "$2/"
+          }
+          copy_site main _site
+          if [ "${{ steps.beta.outcome }}" = "success" ]; then
+            copy_site beta _site/beta
+          else
+            echo "No beta branch yet; the test site shows main."
+            copy_site main _site/beta
+          fi
+          # Give the test copy its own app name, so an installed test app
+          # can't be mistaken for the real one.
+          if [ -f _site/beta/manifest.json ]; then
+            jq '.name = "WARDEN BETA (test site)" | .short_name = "WARDEN β"' \
+              _site/beta/manifest.json > m.json && mv m.json _site/beta/manifest.json
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
