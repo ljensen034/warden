@@ -16,7 +16,8 @@ build step in this repo: the files here are served as-is.
 | `manifest.json` | PWA manifest. |
 | `sw.js` | Service worker: makes the app installable and keeps the last loaded data for offline use. |
 | `*.png` | App icons and favicons. |
-| `supabase/migrations/` | Database changes to run once in the Supabase SQL Editor, in number order. |
+| `supabase/migrations/` | Database changes to run once in the Supabase SQL Editor, in number order (see `SETUP-STEPS.md`). |
+| `supabase/functions/` | Edge Functions: `send-push` (phone alerts) and `calendar` (reservations feed). |
 | `tests/smoke.mjs` | Page-load check that GitHub runs on every pull request (`.github/workflows/check.yml`). |
 
 ## Running locally
