@@ -14,11 +14,11 @@ build step in this repo: the files here are served as-is.
 | `index.html` | The whole app: styles, markup and the main script. |
 | `rf-terrain-math.js` | Shared RF/terrain math (distance, Fresnel zone, USGS elevation). Must load before the main script. |
 | `manifest.json` | PWA manifest. |
-
-The page also expects these files next to it on the host, which are not in
-this repo yet: `sw.js`, `icon-192.png`, `icon-512.png`,
-`icon-maskable-512.png`, `apple-touch-icon.png`, `favicon-16.png`,
-`favicon-32.png`.
+| `sw.js` | Service worker: makes the app installable and keeps the last loaded data for offline use. |
+| `*.png` | App icons and favicons. |
+| `supabase/migrations/` | Database changes to run once in the Supabase SQL Editor, in number order (see `SETUP-STEPS.md`). |
+| `supabase/functions/` | Edge Functions: `send-push` (phone alerts) and `calendar` (reservations feed). |
+| `tests/smoke.mjs` | Page-load check that GitHub runs on every pull request (`.github/workflows/check.yml`). |
 
 ## Running locally
 
