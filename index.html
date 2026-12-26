@@ -23231,11 +23231,13 @@ async function saveStatusChange() {
   const notes     = document.getElementById('isc-notes').value.trim();
   const who       = currentUser?.name || 'Unknown';
 
-  const { error } = await sb.from('radio_inventory').update({
+  const statusRow = {
     status: newStatus,
     assigned_unit: unit || null,
     updated_by: who, updated_at: new Date().toISOString()
-  }).eq('id', currentInvId);
+  };
+  if (invTrackingSupported && !radioIsOut({ status: newStatus })) statusRow.due_back = null; // checked back in
+  const { error } = await sb.from('radio_inventory').update(statusRow).eq('id', currentInvId);
   if (error) { themedAlert('Error: ' + error.message); return; }
 
   const detail = `Status: ${INV_STATUS_LABELS[r.status]} → ${INV_STATUS_LABELS[newStatus]}` +
