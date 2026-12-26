@@ -14540,7 +14540,7 @@ async function adminResetAllChannels() {
 async function adminDeleteAllChannels() {
   if (!(await themedConfirm(`⚠ PERMANENTLY DELETE all ${channels.length} channels? This cannot be undone.`))) return;
   if (!(await themedConfirm(`Are you absolutely sure? This permanently deletes every channel.`))) return;
-  const confirm2 = prompt('Type DELETE to confirm:');
+  const confirm2 = await themedPrompt('Type DELETE to confirm:', { title: 'Delete all channels' });
   if (confirm2 !== 'DELETE') { themedAlert('Cancelled.'); return; }
   const { error } = await sb.from('channels').delete().neq('id', 0);
   if (error) { themedAlert('Error: ' + error.message); return; }
@@ -14582,7 +14582,7 @@ function renderAdminTalkgroups() {
 async function adminDeleteAllTalkgroups() {
   if (!talkgroups.length) { themedAlert('No talkgroups to delete.'); return; }
   if (!(await themedConfirm(`⚠ PERMANENTLY DELETE all ${talkgroups.length} talkgroups? This cannot be undone.`))) return;
-  const confirm2 = prompt('Type DELETE to confirm:');
+  const confirm2 = await themedPrompt('Type DELETE to confirm:', { title: 'Delete all talkgroups' });
   if (confirm2 !== 'DELETE') { themedAlert('Cancelled.'); return; }
   const { error } = await sb.from('talkgroups').delete().neq('id', 0);
   if (error) { themedAlert('Error: ' + error.message); return; }
@@ -16568,13 +16568,24 @@ function usePointForRfDeconflicter(siteId) {
 // native alert(). Dialogs are queued, so an alert raised while a confirm is
 // open waits its turn instead of replacing it.
 let _themedConfirmResolver = null;
+let _themedDialogHasInput = false;
 const _themedDialogQueue = [];
-function _openThemedDialog({ message, title, confirmText, cancelText, showCancel, resolve }) {
+function _openThemedDialog({ message, title, confirmText, cancelText, showCancel, resolve, input }) {
   document.getElementById('themedConfirmTitle').textContent = title;
   document.getElementById('themedConfirmMessage').textContent = String(message ?? '');
+  const inp = document.getElementById('themedConfirmInput');
+  _themedDialogHasInput = !!input;
+  if (inp) {
+    inp.style.display = input ? '' : 'none';
+    inp.value = input ? (input.value || '') : '';
+    inp.placeholder = input ? (input.placeholder || '') : '';
+    inp.inputMode = input && input.inputMode ? input.inputMode : '';
+    inp.readOnly = !!(input && input.readOnly);
+    if (input) setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  }
   const ok = document.getElementById('themedConfirmOkBtn');
   ok.textContent = confirmText;
-  ok.className = showCancel ? 'btn-danger' : 'btn-primary'; // red only for confirms, which guard destructive actions
+  ok.className = showCancel && !input ? 'btn-danger' : 'btn-primary'; // red only for confirms, which guard destructive actions
   const cancel = document.getElementById('themedConfirmCancelBtn');
   cancel.textContent = cancelText;
   cancel.style.display = showCancel ? '' : 'none';
@@ -16594,8 +16605,19 @@ function themedConfirm(message, { title = 'Confirm', confirmText = 'Confirm', ca
 function themedAlert(message, { title = 'Notice', okText = 'OK' } = {}) {
   return _showThemedDialog(message, { title, confirmText: okText, cancelText: 'Cancel', showCancel: false }).then(() => {});
 }
+// themedPrompt(msg, { value }) asks for one line of text, like native
+// prompt(): resolves to the text, or null when cancelled.
+function themedPrompt(message, { title = 'Enter a value', value = '', placeholder = '', okText = 'OK', cancelText = 'Cancel', inputMode = '', readOnly = false } = {}) {
+  return _showThemedDialog(message, { title, confirmText: okText, cancelText, showCancel: true,
+    input: { value, placeholder, inputMode, readOnly } });
+}
 function _themedConfirmResolve(result) {
   document.getElementById('themedConfirmOverlay').classList.remove('open');
+  if (_themedDialogHasInput) {
+    const inp = document.getElementById('themedConfirmInput');
+    result = result ? (inp ? inp.value : '') : null;
+    _themedDialogHasInput = false;
+  }
   if (_themedConfirmResolver) { const r = _themedConfirmResolver; _themedConfirmResolver = null; r(result); }
   if (_themedDialogQueue.length) _openThemedDialog(_themedDialogQueue.shift());
 }
@@ -19931,8 +19953,8 @@ async function addRadioStatus() {
   logEvent('admin', 'Radio Status Added', label);
 }
 
-function renameRadioStatus(id, key, currentLabel) {
-  const next = prompt('Rename status:', currentLabel);
+async function renameRadioStatus(id, key, currentLabel) {
+  const next = await themedPrompt('New name for this status:', { title: 'Rename status', value: currentLabel, okText: 'Rename' });
   if (next === null || !next.trim() || next.trim() === currentLabel) return;
   saveRadioStatusLabel(id, key, next.trim());
 }
@@ -20008,14 +20030,14 @@ function renderRadioSystemList() {
   populateRrSystemCodeSuggestions();
 }
 
-function renameRadioSystem(id, currentLabel) {
-  const next = prompt('Rename this System:', currentLabel);
+async function renameRadioSystem(id, currentLabel) {
+  const next = await themedPrompt('New name for this system:', { title: 'Rename system', value: currentLabel, okText: 'Rename' });
   if (next === null || !next.trim() || next.trim() === currentLabel) return;
   saveRadioSystemField(id, { label: next.trim() });
 }
 
-function editRadioSystemCode(id, currentCode) {
-  const next = prompt('System Code:', currentCode || '');
+async function editRadioSystemCode(id, currentCode) {
+  const next = await themedPrompt('System code:', { title: 'Edit system code', value: currentCode || '', okText: 'Save' });
   if (next === null || !next.trim()) return;
   saveRadioSystemField(id, { default_code: next.trim() });
 }
@@ -26411,7 +26433,7 @@ function copyPublicFormLink() {
   navigator.clipboard.writeText(url).then(() => {
     themedAlert('Public request link copied to clipboard:\n\n' + url);
   }).catch(() => {
-    prompt('Copy this link:', url);
+    themedPrompt('Copy this link:', { title: 'Public request link', value: url, readOnly: true, okText: 'Done' });
   });
 }
 
@@ -29893,6 +29915,8 @@ updateOfflineBanner();
     </div>
     <div class="modal-body">
       <div id="themedConfirmMessage" style="font-size:14px;color:var(--text-secondary);line-height:1.6;white-space:pre-wrap;"></div>
+      <input class="form-input" id="themedConfirmInput" style="display:none;margin-top:12px;" autocomplete="off"
+             onkeydown="if(event.key==='Enter'){event.preventDefault();_themedConfirmResolve(true);}">
     </div>
     <div class="modal-footer">
       <button class="btn-secondary" id="themedConfirmCancelBtn" onclick="_themedConfirmResolve(false)">Cancel</button>
