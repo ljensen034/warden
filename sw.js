@@ -9,9 +9,12 @@
 //   Writes, sign-in and realtime are never touched.
 // - The page asks this worker to forget the saved data on sign-out.
 
-const VERSION = 'warden-sw-v2';
-const SHELL_CACHE = VERSION + '-shell';
-const DATA_CACHE = 'warden-data'; // not versioned: survives app updates, cleared on sign-out
+const VERSION = 'warden-sw-v3';
+// The live site and the /beta/ copy share one origin, so every cache name
+// carries this worker's scope; neither copy can touch the other's caches.
+const SCOPE = self.registration.scope;
+const SHELL_CACHE = VERSION + '-shell@' + SCOPE;
+const DATA_CACHE = 'warden-data@' + SCOPE; // not versioned: survives app updates, cleared on sign-out
 
 const SHELL_FILES = [
   './',
@@ -40,7 +43,7 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys
-        .filter(k => k.startsWith('warden-sw-') && k !== SHELL_CACHE)
+        .filter(k => k.startsWith('warden-sw-') && k.endsWith('@' + SCOPE) && k !== SHELL_CACHE)
         .map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
@@ -97,6 +100,9 @@ self.addEventListener('fetch', event => {
     event.respondWith(networkFirst(request, DATA_CACHE, url.href));
     return;
   }
+
+  // The live worker's scope also covers /beta/; leave that copy to its own worker.
+  if (SCOPE.indexOf('/beta/') === -1 && url.pathname.startsWith(new URL('./beta/', SCOPE).pathname)) return;
 
   if (url.origin === self.location.origin) {
     if (request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
