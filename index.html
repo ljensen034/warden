@@ -3040,6 +3040,9 @@
   }
 
   /* ── RADIO INVENTORY ── */
+  .inv-flag { font-family: var(--font-data); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 3px; white-space: nowrap; }
+  .inv-flag-overdue { color: var(--status-active); }
+  .inv-flag-service { color: var(--status-reserved); }
   .inv-status-chip {
     display: inline-flex; align-items: center;
     font-family: var(--font-data); font-size: 12px; font-weight: 700;
@@ -8126,6 +8129,13 @@ async function openImpactDashboard() {
       items.push(`${r.name || r.id} — expected back ${new Date(r.expectedReturn).toLocaleDateString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric'})}`);
     });
     tiles.push({ icon:'🚒', title:'Resources Overdue', items, action:()=>{closeImpactDashboard();switchMainTab('resources');} });
+  }
+
+  // ── 6b. Radios overdue ──
+  if (invTrackingSupported) {
+    const items = inventory.filter(r => radioIsOverdue(r)).map(r =>
+      `${r.serial_number || '(no serial)'} — ${r.assigned_unit || r.assigned_person || 'unknown'}, was due ${fmtDueBack(r.due_back)}`);
+    tiles.push({ icon:'⏰', title:'Radios Overdue', items, action:()=>{closeImpactDashboard();switchMainTab('inventory');const sel=document.getElementById('invStatusFilter');if(sel){sel.value='overdue';renderInventory();}} });
   }
 
   // ── 7. ICS 205 not generated — checks activity_log for a generation event per open incident ──
@@ -15254,6 +15264,27 @@ function getDataHealthCategories() {
       jump: p => { switchMainTab('personnel'); openUasPersonnelForm(p.id); },
     },
     {
+      id: 'radiooverdue', title: 'Radios past their due-back time', icon: '⏰',
+      items: inventory.filter(r => radioIsOverdue(r)),
+      describe: r => r.serial_number || '(no serial)',
+      sub: r => `${r.assigned_unit || r.assigned_person || 'unknown'} · was due ${fmtDueBack(r.due_back)}`,
+      jump: r => { switchMainTab('inventory'); switchInventoryTab('list'); openInventoryModal(r.id); },
+    },
+    {
+      id: 'radioservice', title: 'Radios with service due in the next 14 days', icon: '🔧',
+      items: inventory.filter(r => radioServiceDue(r)),
+      describe: r => r.serial_number || '(no serial)',
+      sub: r => { const d = daysUntil(r.next_service_date); return d < 0 ? `service overdue ${Math.abs(d)}d` : `service due in ${d}d`; },
+      jump: r => { switchMainTab('inventory'); switchInventoryTab('list'); openInventoryModal(r.id); },
+    },
+    {
+      id: 'radiowarranty', title: 'Radio warranties ending in the next 60 days', icon: '📄',
+      items: inventory.filter(r => radioWarrantyEnding(r)),
+      describe: r => r.serial_number || '(no serial)',
+      sub: r => `warranty ends in ${daysUntil(r.warranty_expires)}d`,
+      jump: r => { switchMainTab('inventory'); switchInventoryTab('list'); openInventoryModal(r.id); },
+    },
+    {
       id: 'uasmaint', title: 'UAS aircraft with maintenance overdue', icon: '🛸',
       items: uasFleet.filter(a => a.next_maintenance_date && daysUntil(a.next_maintenance_date) < 0),
       describe: a => a.tail_number,
@@ -18368,6 +18399,26 @@ function checkOverdueResources() {
 }
 setInterval(checkOverdueResources, 60000);
 
+// Same idea for radios: one in-app notice per radio per session when it
+// passes its due-back time. (No email from here: every open copy of the
+// app runs this, so emailing would send one per open tab.)
+const _radioOverdueNotified = new Set();
+function checkOverdueRadios() {
+  if (!invTrackingSupported) return;
+  const now = Date.now();
+  inventory.forEach(r => {
+    const key = String(r.id);
+    if (radioIsOverdue(r, now)) {
+      if (_radioOverdueNotified.has(key)) return;
+      _radioOverdueNotified.add(key);
+      pushNotification('active', `⏰ Overdue radio: <span class="log-ch">${escHtml(r.serial_number || key)}</span> — ${escHtml(r.assigned_unit || r.assigned_person || 'unknown')} was due back ${escHtml(fmtDueBack(r.due_back))}`);
+    } else {
+      _radioOverdueNotified.delete(key);
+    }
+  });
+}
+setInterval(checkOverdueRadios, 60000);
+
 // ─────────────────────────────────────────────
 // TALKGROUP MANAGEMENT
 // ─────────────────────────────────────────────
@@ -20103,6 +20154,9 @@ const INV_TRACKED_FIELDS = [
   { key:'cwirs_id',             label:'CWIRS' },
   { key:'cris_id',              label:'CRIS' },
   { key:'control_top_replaced', label:'Ctrl Top', fmt: v => v ? 'Yes' : 'No' },
+  { key:'due_back',             label:'Due Back', fmt: v => v ? fmtDueBack(v) : '' },
+  { key:'next_service_date',    label:'Next Service' },
+  { key:'warranty_expires',     label:'Warranty Ends' },
 ];
 
 // ── Tracked-field maps for the four modules getting audit trail this pass:
@@ -20212,8 +20266,59 @@ async function fetchAllRows(table, orderColumn = null, ascending = true) {
   return all;
 }
 
+// Radio due-back / service / warranty tracking lives in three optional
+// columns (see supabase/migrations/001_radio_tracking.sql). Until those
+// exist the fields stay hidden and are never sent, so this build is safe
+// to publish before the database change is run.
+let invTrackingSupported = false;
+let _invTrackingProbed = false;
+async function probeInventoryTrackingColumns() {
+  if (_invTrackingProbed) return;
+  try {
+    const { error } = await sb.from('radio_inventory').select('due_back,next_service_date,warranty_expires').limit(1);
+    invTrackingSupported = !error;
+    _invTrackingProbed = true;
+  } catch(e) { invTrackingSupported = false; }
+}
+// Called when a form that holds these fields opens (not at probe time:
+// the probe can finish before the page's later markup has been parsed).
+function applyInvTrackingVisibility() {
+  document.querySelectorAll('.inv-tracking-only').forEach(el => { el.style.display = invTrackingSupported ? '' : 'none'; });
+}
+
+// A radio counts as out with someone while it's Signed Out or Assigned.
+function radioIsOut(r) { return r.status === 'signed-out' || r.status === 'assigned'; }
+function radioIsOverdue(r, nowMs = Date.now()) {
+  return !!(r && r.due_back && radioIsOut(r) && new Date(r.due_back).getTime() < nowMs);
+}
+// Service is "due" from 14 days ahead onward; warranty is flagged in
+// the 60 days before it runs out.
+function radioServiceDue(r) {
+  const d = r && r.next_service_date ? daysUntil(r.next_service_date) : null;
+  return d != null && d <= 14 && r.status !== 'retired';
+}
+function radioWarrantyEnding(r) {
+  const d = r && r.warranty_expires ? daysUntil(r.warranty_expires) : null;
+  return d != null && d >= 0 && d <= 60 && r.status !== 'retired';
+}
+function fmtDueBack(iso) {
+  return iso ? new Date(iso).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}) : '—';
+}
+// <input type="datetime-local"> wants local "YYYY-MM-DDTHH:MM".
+function isoToLocalInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso); if (isNaN(d)) return '';
+  const pad = n => String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function localInputToIso(v) {
+  if (!v) return null;
+  const d = new Date(v); return isNaN(d) ? null : d.toISOString();
+}
+
 async function loadInventory() {
   try {
+    await probeInventoryTrackingColumns();
     inventory = await fetchAllRows('radio_inventory', 'serial_number');
     window._inventoryCount  = inventory.length;
     window._inventoryActive = inventory.filter(r => r.status === 'assigned' || r.status === 'signed-out').length;
@@ -22428,6 +22533,11 @@ function renderInventory() {
     const lostStolenOpt = document.createElement('option');
     lostStolenOpt.value = 'lost-stolen'; lostStolenOpt.textContent = '🚨 Lost / Stolen';
     statusSel.appendChild(lostStolenOpt);
+    if (invTrackingSupported) {
+      [['overdue','⏰ Overdue'],['service-due','🔧 Service Due']].forEach(([v,t]) => {
+        const o = document.createElement('option'); o.value = v; o.textContent = t; statusSel.appendChild(o);
+      });
+    }
     radioStatuses.forEach(s => {
       const o = document.createElement('option'); o.value = s.key; o.textContent = s.label;
       statusSel.appendChild(o);
@@ -22454,6 +22564,8 @@ function renderInventory() {
 
   const filtered = inventory.filter(r => {
     if (statusFilt === 'lost-stolen') { if (r.status !== 'lost' && r.status !== 'stolen') return false; }
+    else if (statusFilt === 'overdue') { if (!radioIsOverdue(r)) return false; }
+    else if (statusFilt === 'service-due') { if (!radioServiceDue(r)) return false; }
     else if (statusFilt !== 'all' && r.status !== statusFilt) return false;
     if (modelFilt  !== 'all' && r.radio_model !== modelFilt) return false;
     if (bandFilt   !== 'all' && r.radio_band  !== bandFilt)  return false;
@@ -22505,7 +22617,7 @@ function renderInventory() {
         <div class="text-body" style="color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(r.radio_model||'—')}</div>
         <div class="text-label" style="color:var(--text-dim);font-family:var(--font-data);">${escHtml(r.radio_band||'—')}</div>
       </div>
-      <div class="inv-col" data-label="Status"><span class="inv-status-chip ${r.status}">${INV_STATUS_LABELS[r.status]||r.status}</span></div>
+      <div class="inv-col" data-label="Status"><span class="inv-status-chip ${r.status}">${INV_STATUS_LABELS[r.status]||r.status}</span>${radioIsOverdue(r) ? `<div class="inv-flag inv-flag-overdue" title="Was due back ${escHtml(fmtDueBack(r.due_back))}">⏰ Overdue</div>` : ''}${radioServiceDue(r) ? `<div class="inv-flag inv-flag-service" title="Service due ${escHtml(r.next_service_date)}">🔧 Service due</div>` : ''}</div>
       <div class="inv-col text-body" data-label="Unit / Person" style="color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(r.assigned_unit || r.assigned_person || '—')}</div>
       <div class="inv-col text-body" data-label="Agency" style="color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(r.agency||'—')}</div>
       <div class="inv-col text-emphasis" data-label="MDC ID" style="font-family:var(--font-data);font-weight:700;color:var(--accent);">${escHtml(r.mdc_id || '—')}</div>
@@ -22587,6 +22699,9 @@ async function openInventoryModal(id) {
       ${field('Assigned Unit / Person', r.assigned_unit || r.assigned_person)}
       ${field('CAD ID Display', r.cad_id_display)}
       ${field('Purchase Date', fmtDate(r.purchase_date))}
+      ${r.due_back && radioIsOut(r) ? `<div><div style="font-family:var(--font-data);font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;margin-bottom:3px;">Due Back</div><div style="font-size:14px;color:${radioIsOverdue(r)?'var(--status-active)':'var(--text-secondary)'};font-weight:${radioIsOverdue(r)?'700':'400'};">${escHtml(fmtDueBack(r.due_back))}${radioIsOverdue(r)?' — OVERDUE':''}</div></div>` : ''}
+      ${r.next_service_date ? field('Next Service Due', fmtDate(r.next_service_date + 'T12:00:00')) : ''}
+      ${r.warranty_expires ? field('Warranty Ends', fmtDate(r.warranty_expires + 'T12:00:00')) : ''}
     </div>
     ${r.notes ? `<div style="font-size:14px;color:var(--text-secondary);padding:10px 12px;background:var(--bg-deep);border-radius:var(--radius);line-height:1.6;margin-bottom:8px;">${escHtml(r.notes)}</div>` : ''}
     ${sysIdBlock}`;
@@ -22839,6 +22954,9 @@ async function openInventoryForm(id) {
     checkInventoryEmpNumber();
     document.getElementById('ie-agency').value        = r.agency           || '';
     document.getElementById('ie-purchase-date').value = r.purchase_date    || '';
+    document.getElementById('ie-next-service').value  = r.next_service_date || '';
+    document.getElementById('ie-warranty').value      = r.warranty_expires  || '';
+    document.getElementById('ie-dueback').value       = isoToLocalInput(r.due_back);
     renderIePhotoPreview(r.photo_url || null);
     document.getElementById('ie-cad-id-display').value  = r.cad_id_display        || '';
     document.getElementById('ie-notes').value         = r.notes            || '';
@@ -22867,10 +22985,12 @@ async function openInventoryForm(id) {
     });
     document.getElementById('ie-status').value        = 'in-stock';
     document.getElementById('ie-purchase-date').value = '';
+    ['ie-next-service','ie-warranty','ie-dueback'].forEach(fid => { const el = document.getElementById(fid); if (el) el.value = ''; });
     if (modelSel) modelSel.value = '';
     if (bandSel)  bandSel.value  = '';
     document.getElementById('ie-control-top').checked = false;
   }
+  applyInvTrackingVisibility();
   document.getElementById('inventoryModal').classList.remove('open');
   document.getElementById('inventoryEditModal').classList.add('open');
 }
@@ -23094,9 +23214,9 @@ async function applyBulkStatusChange() {
   let errors = 0;
   for (const id of invBulkSelected) {
     const r = inventory.find(x => String(x.id) === String(id));
-    const { error } = await sb.from('radio_inventory').update({
-      status: newStatus, updated_by: who, updated_at: now,
-    }).eq('id', id);
+    const bulkRow = { status: newStatus, updated_by: who, updated_at: now };
+    if (invTrackingSupported && !radioIsOut({ status: newStatus })) bulkRow.due_back = null;
+    const { error } = await sb.from('radio_inventory').update(bulkRow).eq('id', id);
     if (error) { errors++; continue; }
     if (r) {
       await logCustodyEvent(id, 'STATUS_CHANGE', `Bulk status change → ${INV_STATUS_LABELS[newStatus]} by ${who}`);
@@ -23383,6 +23503,9 @@ function openSignOutAccessoriesModal(idOrIds) {
   const uniqueEmp    = [...new Set(radios.map(r => r.emp_number || ''))];
   document.getElementById('soa-person').value     = uniquePeople.length === 1 ? uniquePeople[0] : '';
   document.getElementById('soa-empnumber').value  = uniqueEmp.length === 1 ? uniqueEmp[0] : '';
+  const dueEl = document.getElementById('soa-dueback');
+  if (dueEl) dueEl.value = '';
+  applyInvTrackingVisibility();
 
   document.getElementById('soaModalTitle').textContent = radios.length > 1 ? `Sign Out ${radios.length} Radios` : 'Sign Out Radio';
   const listEl = document.getElementById('soaRadioList');
@@ -23427,10 +23550,14 @@ async function confirmSignOutAccessories() {
   if (!person) { errEl.textContent = 'Signed Out To is required.'; return; }
   if (empNumber && !/^\d{6}$/.test(empNumber)) { errEl.textContent = 'Employee # must be exactly 6 digits.'; return; }
 
+  const dueBackIso = invTrackingSupported ? localInputToIso(document.getElementById('soa-dueback')?.value) : null;
+  if (dueBackIso && new Date(dueBackIso).getTime() < Date.now()) { errEl.textContent = 'Due Back must be in the future.'; return; }
+
   const checked = signoutAccessories.filter((a, i) => document.getElementById(`soa-${i}`)?.checked).map(a => a.name);
   const who = currentUser?.name || 'Unknown';
   const hasSignedOutStatus = radioStatuses.some(s => s.key === 'signed-out');
   const custodyDetail = `Signed out to ${person}${empNumber ? ' (Emp# '+empNumber+')' : ''} by ${who}` +
+    (dueBackIso ? ` — due back ${fmtDueBack(dueBackIso)}` : '') +
     (checked.length ? ` — accessories: ${checked.join(', ')}` : ' — no accessories issued') +
     (ids.length > 1 ? ` — batch of ${ids.length}` : '');
 
@@ -23441,6 +23568,7 @@ async function confirmSignOutAccessories() {
     updated_at: new Date().toISOString(),
   };
   if (hasSignedOutStatus) updateRow.status = 'signed-out';
+  if (invTrackingSupported) updateRow.due_back = dueBackIso;
 
   let errors = 0;
   for (const id of ids) {
@@ -23488,11 +23616,13 @@ function printSignOutSlip(idOrIds, accessories = []) {
     ${r.mdc_id ? `<div class="field"><div class="label">MDC ID</div><div class="value" style="font-family:monospace;font-size:20px;letter-spacing:0.15em;">${escHtml(r.mdc_id)}</div></div>` : ''}
     ${sysIds ? `<div class="field"><div class="label">System IDs</div><div class="value" style="font-size:14px;">${escHtml(sysIds)}</div></div>` : ''}
     <div class="field"><div class="label">Signed Out To</div><div class="value">${escHtml(r.assigned_unit || r.assigned_person || '—')}</div></div>
+    ${r.due_back ? `<div class="field"><div class="label">Due Back</div><div class="value">${escHtml(fmtDueBack(r.due_back))} PT</div></div>` : ''}
     ${accessoriesHtml}`;
   })() : `
     <h2>Radio Sign-Out Slip — ${radios.length} Radios</h2>
     <div class="field"><div class="label">Date / Time</div><div class="value">${now} PT</div></div>
     <div class="field"><div class="label">Signed Out To</div><div class="value">${escHtml(radios[0].assigned_unit || radios[0].assigned_person || '—')}</div></div>
+    ${radios[0].due_back ? `<div class="field"><div class="label">Due Back</div><div class="value">${escHtml(fmtDueBack(radios[0].due_back))} PT</div></div>` : ''}
     <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">
       <thead><tr style="border-bottom:2px solid #000;"><th style="text-align:left;padding:6px 8px;">Serial</th><th style="text-align:left;padding:6px 8px;">Model</th><th style="text-align:left;padding:6px 8px;">MDC ID</th></tr></thead>
       <tbody>${radios.map(r => `<tr style="border-bottom:1px solid #ccc;"><td style="padding:6px 8px;font-family:monospace;">${escHtml(r.serial_number||'—')}</td><td style="padding:6px 8px;">${escHtml(r.radio_model||'—')}</td><td style="padding:6px 8px;font-family:monospace;">${escHtml(r.mdc_id||'—')}</td></tr>`).join('')}</tbody>
@@ -23681,6 +23811,13 @@ async function saveInventoryRecord() {
   // session — omitting the key entirely on an update means the
   // existing photo_url column value is left alone, not overwritten.
   if (_pendingPhotoUrl !== undefined) row.photo_url = _pendingPhotoUrl;
+  if (invTrackingSupported) {
+    row.next_service_date = document.getElementById('ie-next-service').value || null;
+    row.warranty_expires  = document.getElementById('ie-warranty').value     || null;
+    // A due-back date only means something while the radio is out;
+    // checking it back in clears it so it can't show as overdue later.
+    row.due_back = radioIsOut(row) ? localInputToIso(document.getElementById('ie-dueback').value) : null;
+  }
 
   let radioId = inventoryEditingId;
   if (inventoryEditingId) {
@@ -25421,6 +25558,7 @@ async function postLoginRouter() {
     checkLowAvailability();
     applyScheduledReservations();
     checkOverdueResources();
+    checkOverdueRadios();
     showLandingPage();
     maybeAutoOpenLastModule();
     updateIcrBadge();
@@ -28588,6 +28726,23 @@ if ('serviceWorker' in navigator) {
         </div>
       </div>
 
+      <div class="form-row inv-tracking-only" style="display:none;">
+        <div class="form-field">
+          <label class="form-label">Next Service Due</label>
+          <input class="form-input" id="ie-next-service" type="date">
+        </div>
+        <div class="form-field">
+          <label class="form-label">Warranty Ends</label>
+          <input class="form-input" id="ie-warranty" type="date">
+        </div>
+      </div>
+      <div class="form-row single inv-tracking-only" style="display:none;">
+        <div class="form-field">
+          <label class="form-label">Due Back <span style="font-weight:400;color:var(--text-dim);font-size:12px;text-transform:none;letter-spacing:0;">only while Signed Out or Assigned</span></label>
+          <input class="form-input" id="ie-dueback" type="datetime-local">
+        </div>
+      </div>
+
       <div class="form-row single">
         <div class="form-field" style="padding-bottom:2px;">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:8px 12px;background:var(--bg-deep);border:1px solid var(--border);border-radius:var(--radius);">
@@ -29229,6 +29384,12 @@ if ('serviceWorker' in navigator) {
         <div class="form-field">
           <label class="form-label">Employee # <span style="font-weight:400;color:var(--text-dim);font-size:12px;text-transform:none;letter-spacing:0;">optional, 6 digits</span></label>
           <input class="form-input" id="soa-empnumber" inputmode="numeric" maxlength="6" placeholder="123456" style="font-family:var(--font-data);" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
+        </div>
+      </div>
+      <div class="form-row single inv-tracking-only" style="display:none;">
+        <div class="form-field">
+          <label class="form-label">Due Back <span style="font-weight:400;color:var(--text-dim);font-size:12px;text-transform:none;letter-spacing:0;">optional</span></label>
+          <input class="form-input" id="soa-dueback" type="datetime-local">
         </div>
       </div>
       <div style="font-size:14px;color:var(--text-secondary);margin:14px 0;">Check any accessories going out with this radio — they'll be listed on the sign-out slip for the recipient to confirm.</div>
