@@ -3646,6 +3646,12 @@
     background: var(--bg-card); border: 1px solid var(--border);
     border-radius: var(--radius); margin-bottom: 6px;
   }
+  .release-table { width: 100%; border-collapse: collapse; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); }
+  .release-table th, .release-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: center; vertical-align: middle; }
+  .release-table th { font-family: var(--font-data); font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; background: var(--bg-deep); }
+  .release-table th:first-child, .release-table td:first-child { text-align: left; }
+  .release-table tr:last-child td { border-bottom: none; }
+  .release-table .toggle-switch { display: inline-block; vertical-align: middle; }
   .module-toggle-grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px;
   }
@@ -4636,6 +4642,7 @@
     <button class="sa-tab active" id="satab-agencies"  onclick="switchSATab('agencies')">🏢 Agencies</button>
     <button class="sa-tab"        id="satab-users"     onclick="switchSATab('users')">👥 All Users</button>
     <button class="sa-tab"        id="satab-log"       onclick="switchSATab('log')">📋 Global Log</button>
+    <button class="sa-tab"        id="satab-releases"  onclick="switchSATab('releases')">🚀 Releases</button>
     <div style="flex:1;"></div>
     <button class="btn-secondary" style="font-size:14px;" onclick="closeSuperAdminPortal()">← Back to Agency Select</button>
     <button class="btn-secondary" style="font-size:14px;margin-left:8px;" onclick="doLogout()">Sign Out</button>
@@ -4682,6 +4689,15 @@
         </div>
         <div id="saLogBody" style="max-height:560px;overflow-y:auto;"></div>
       </div>
+    </div>
+
+    <!-- Feature releases panel: which agencies get which new features -->
+    <div id="sa-releases-panel" style="display:none;">
+      <div style="margin-bottom:16px;">
+        <div style="font-family:var(--font-data);font-size:16px;font-weight:700;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.07em;">Feature Releases</div>
+        <div style="font-size:14px;color:var(--text-dim);margin-top:2px;line-height:1.5;">New features start switched off for every agency. Turn one on for a test agency first, then for the others when it's ready. Changes save right away; people already signed in see them after they refresh.</div>
+      </div>
+      <div id="saReleaseGrid"></div>
     </div>
 
   </div>
@@ -26044,8 +26060,37 @@ const ALL_MODULES = [
   { key: 'analytics',  label: 'Analytics',             icon: '📈', desc: 'Channel activity, request turnaround, RID exhaustion forecast' },
 ];
 
+// ── Feature release switches ──
+// Each new feature that should reach agencies one at a time gets an entry
+// here and is wrapped in `if (featureEnabled('key')) { ... }`. Every switch
+// starts off for every agency; the super admin turns it on per agency in
+// Super Admin → Releases. Once a feature has reached every agency for good,
+// delete its entry and the featureEnabled() checks around it.
+//
+// Switches are stored as rows in agency_modules with module_key
+// 'feature:<key>' (a row with enabled=true means on; no row means off), so
+// they need no extra table and load with the agency.
+const FEATURE_FLAGS = [
+  { key: 'radio_due_back',  label: 'Radio due-back dates and overdue alerts' },
+  { key: 'radio_service',   label: 'Radio service and warranty dates' },
+  { key: 'push_alerts',     label: 'Phone and desktop alerts' },
+  { key: 'calendar_feed',   label: 'Reservations calendar feed' },
+  { key: 'qr_labels',       label: 'Radio QR labels and scanning' },
+  { key: 'ics217a',         label: 'ICS 217A worksheet' },
+  { key: 'two_step_signin', label: 'Two-step sign-in' },
+  { key: 'auto_theme',      label: 'Automatic day/night theme' },
+];
+const FEATURE_PREFIX = 'feature:';
+
+// True when the given feature is switched on for the agency in use. Super
+// admins see exactly what the agency they entered sees, so entering a test
+// agency is how a feature gets tried out.
+function featureEnabled(key) {
+  return !!currentAgency?.features?.has(key);
+}
+
 let agencies        = [];       // loaded by super admin or on login
-let currentAgency   = null;     // { id, name, slug, type, color, icon, subtitle, modules: Set }
+let currentAgency   = null;     // { id, name, slug, type, color, icon, subtitle, modules: Set, features: Set }
 let agencyEditingId = null;
 let saLogCache      = [];
 
@@ -26066,7 +26111,12 @@ async function loadAgencies() {
 
 function rowToAgency(row) {
   const modules = new Set();
-  (row.agency_modules || []).filter(m => m.enabled).forEach(m => modules.add(m.module_key));
+  const features = new Set();
+  (row.agency_modules || []).filter(m => m.enabled).forEach(m => {
+    const k = m.module_key || '';
+    if (k.startsWith(FEATURE_PREFIX)) features.add(k.slice(FEATURE_PREFIX.length));
+    else modules.add(k);
+  });
   // If no modules configured yet, default to all enabled
   if (modules.size === 0) ALL_MODULES.forEach(m => modules.add(m.key));
   return {
@@ -26079,6 +26129,7 @@ function rowToAgency(row) {
     icon:     row.icon     || '🏢',
     active:   row.active   !== false,
     modules,
+    features,
     userCount: row.user_count || 0,
   };
 }
@@ -26286,7 +26337,7 @@ function closeSuperAdminPortal() {
 
 function switchSATab(tab) {
   activeSATab = tab;
-  ['agencies','users','log'].forEach(t => {
+  ['agencies','users','log','releases'].forEach(t => {
     document.getElementById(`satab-${t}`)?.classList.toggle('active', t === tab);
     const p = document.getElementById(`sa-${t}-panel`);
     if (p) p.style.display = t === tab ? 'block' : 'none';
@@ -26294,6 +26345,102 @@ function switchSATab(tab) {
   if (tab === 'agencies') renderSAAgencies();
   if (tab === 'users')    renderSAUsers();
   if (tab === 'log')      loadSALog();
+  if (tab === 'releases') renderSAReleases();
+}
+
+// ── Super Admin → Releases: feature switches per agency ──
+async function renderSAReleases() {
+  const box = document.getElementById('saReleaseGrid');
+  if (!box) return;
+  box.innerHTML = '<div style="padding:16px;color:var(--text-dim);font-size:14px;">Loading agencies…</div>';
+  await loadAgencies();
+  if (!agencies.length) {
+    box.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-dim);">No agencies yet.</div>';
+    return;
+  }
+  if (!FEATURE_FLAGS.length) {
+    box.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-dim);">No features are waiting on a release right now.</div>';
+    return;
+  }
+  const head = agencies.map(a => `<th title="${escHtml(a.name)}">${a.icon || ''} ${escHtml(a.slug || a.name)}</th>`).join('');
+  const rows = FEATURE_FLAGS.map(f => {
+    const onCount = agencies.filter(a => a.features.has(f.key)).length;
+    const cells = agencies.map(a => `
+      <td><label class="toggle-switch" title="${escHtml(f.label)} for ${escHtml(a.name)}">
+        <input type="checkbox" ${a.features.has(f.key) ? 'checked' : ''}
+          onchange="setFeatureRelease(${jsArg(a.id)}, ${jsArg(f.key)}, this.checked, this)">
+        <span class="toggle-slider"></span>
+      </label></td>`).join('');
+    return `<tr>
+      <td>
+        <div style="font-size:14px;color:var(--text-primary);">${escHtml(f.label)}</div>
+        <div style="font-size:12px;color:var(--text-dim);font-family:var(--font-data);margin-top:2px;">${escHtml(f.key)} · on for ${onCount} of ${agencies.length}</div>
+      </td>
+      ${cells}
+      <td style="white-space:nowrap;">
+        <button class="btn-secondary" style="font-size:12px;padding:3px 8px;" onclick="setFeatureReleaseAll(${jsArg(f.key)}, true)">All on</button>
+        <button class="btn-secondary" style="font-size:12px;padding:3px 8px;" onclick="setFeatureReleaseAll(${jsArg(f.key)}, false)">All off</button>
+      </td>
+    </tr>`;
+  }).join('');
+  box.innerHTML = `<div style="overflow-x:auto;"><table class="release-table">
+    <thead><tr><th>Feature</th>${head}<th>Every agency</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+// Writes one switch. Returns an error message, or null on success.
+async function _writeFeatureRelease(agencyId, key, on) {
+  const moduleKey = FEATURE_PREFIX + key;
+  const { error: delErr } = await sb.from('agency_modules').delete()
+    .eq('agency_id', agencyId).eq('module_key', moduleKey);
+  if (delErr) return delErr.message;
+  if (on) {
+    const { error: insErr } = await sb.from('agency_modules')
+      .insert({ agency_id: agencyId, module_key: moduleKey, enabled: true });
+    if (insErr) return insErr.message;
+  }
+  return null;
+}
+
+// Keeps the agency in use in step, so a super admin sees the change at once.
+function _syncCurrentAgencyFeatures() {
+  if (!currentAgency) return;
+  const fresh = agencies.find(a => String(a.id) === String(currentAgency.id));
+  if (fresh) currentAgency.features = fresh.features;
+}
+
+async function setFeatureRelease(agencyId, key, on, inputEl) {
+  if (inputEl) inputEl.disabled = true;
+  const err = await _writeFeatureRelease(agencyId, key, on);
+  const agency = agencies.find(a => String(a.id) === String(agencyId));
+  const label = FEATURE_FLAGS.find(f => f.key === key)?.label || key;
+  if (err) {
+    if (inputEl) { inputEl.checked = !on; inputEl.disabled = false; }
+    themedAlert(`Could not change "${label}" for ${agency?.name || 'that agency'}: ${err}`, { title: 'Release not saved' });
+    return;
+  }
+  logActivityLocal(`Release: ${escHtml(label)} turned ${on ? 'ON' : 'OFF'} for ${escHtml(agency?.name || agencyId)}`);
+  await renderSAReleases();
+  _syncCurrentAgencyFeatures();
+}
+
+async function setFeatureReleaseAll(key, on) {
+  const label = FEATURE_FLAGS.find(f => f.key === key)?.label || key;
+  const ok = await themedConfirm(
+    `Turn "${label}" ${on ? 'on' : 'off'} for all ${agencies.length} agencies?`,
+    { title: on ? 'Release to every agency' : 'Switch off everywhere', confirmText: on ? 'Turn on' : 'Turn off' });
+  if (!ok) return;
+  const failed = [];
+  for (const a of agencies) {
+    if (a.features.has(key) === on) continue;
+    const err = await _writeFeatureRelease(a.id, key, on);
+    if (err) failed.push(`${a.name}: ${err}`);
+  }
+  if (failed.length) themedAlert(`Some agencies did not change. ${failed.join('; ')}`, { title: 'Release partly saved' });
+  else logActivityLocal(`Release: ${escHtml(label)} turned ${on ? 'ON' : 'OFF'} for every agency`);
+  await renderSAReleases();
+  _syncCurrentAgencyFeatures();
 }
 
 async function renderSAAgencies() {
@@ -26497,8 +26644,10 @@ async function saveAgency() {
   if (agencyEditingId) {
     const { error } = await sb.from('agencies').update(row).eq('id', agencyEditingId);
     if (error) { errEl.textContent = 'Error: ' + error.message; return; }
-    // Delete & reinsert module settings
-    await sb.from('agency_modules').delete().eq('agency_id', agencyEditingId);
+    // Delete & reinsert module settings. Only the module rows: feature
+    // release switches live in the same table and must survive an edit.
+    await sb.from('agency_modules').delete().eq('agency_id', agencyEditingId)
+      .in('module_key', ALL_MODULES.map(m => m.key));
   } else {
     const { data: inserted, error } = await sb.from('agencies').insert(row).select('id').single();
     if (error) { errEl.textContent = 'Error: ' + error.message; return; }
