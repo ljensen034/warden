@@ -4059,6 +4059,22 @@
 </style>
 </head>
 <body>
+<script>
+// Test site marker. The same index.html is served at /warden/ (live) and
+// /warden/beta/ (the test site), so this only shows on the test copy and
+// nobody mistakes one for the other.
+(function markBetaSite() {
+  if (!/\/beta\/(index\.html)?$/.test(location.pathname)) return;
+  window.WARDEN_BETA = true;
+  document.title = 'BETA · ' + document.title;
+  const tag = document.createElement('div');
+  tag.id = 'betaSiteTag';
+  tag.textContent = 'BETA TEST SITE';
+  tag.title = 'This is the test copy of Warden. It uses the same live data as the main site.';
+  tag.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99998;background:#ff9800;color:#111;font:700 12px/1 monospace;letter-spacing:0.08em;padding:6px 10px;border-radius:4px;box-shadow:0 2px 10px rgba(0,0,0,0.5);pointer-events:none;';
+  document.body.appendChild(tag);
+})();
+</script>
 
 <!-- ── PUBLIC COMM PLAN REQUEST FORM — no login required ── -->
 <div id="publicStatusScreen">
