@@ -6411,7 +6411,7 @@
           </div>
           <div style="padding:16px 18px;display:flex;flex-direction:column;gap:12px;">
             <div style="background:rgba(30,136,229,0.08);border:1px solid rgba(30,136,229,0.2);border-radius:4px;padding:10px 14px;font-size:14px;color:var(--text-secondary);line-height:1.6;">
-              <strong style="color:var(--accent);">Setup:</strong> Create a dedicated viewer account in <strong>Supabase → Authentication → Users</strong> with the role <code style="background:var(--bg-deep);padding:1px 4px;border-radius:2px;">viewer</code>. Enter its email and password below. WARDEN auto-signs in as that account when "Continue as Viewer" is clicked — the credentials are stored locally on this device only.
+              <strong style="color:var(--accent);">Setup:</strong> Create a dedicated viewer account in <strong>Supabase → Authentication → Users</strong> with the role <code style="background:var(--bg-deep);padding:1px 4px;border-radius:2px;">viewer</code>. Enter its email and password below. WARDEN signs in as that account when "Continue as Viewer" is clicked, on any device. The database keeps viewer accounts read-only.
             </div>
             <div class="form-row">
               <div class="form-field">
@@ -6430,6 +6430,15 @@
               <span id="viewerConfigStatus" style="font-size:14px;color:var(--text-dim);font-family:var(--font-data);"></span>
             </div>
           </div>
+        </div>
+
+        <!-- Two-step sign-in for the signed-in admin -->
+        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;">
+          <div style="padding:12px 18px;border-bottom:1px solid var(--border);">
+            <div style="font-family:var(--font-data);font-size:16px;font-weight:700;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.08em;">🔐 Two-Step Sign-In (your account)</div>
+            <div style="font-size:14px;color:var(--text-dim);margin-top:4px;">After your password, WARDEN asks for a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, etc.).</div>
+          </div>
+          <div id="mfaCardBody" style="padding:16px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--text-secondary);">Checking…</div>
         </div>
 
         <!-- System Notices management -->
@@ -10427,6 +10436,122 @@ const ROLE_DEFS = {
   viewer: { label:'View Only',         color:'#00e676' },
 };
 
+// ── TWO-STEP SIGN-IN (TOTP, Supabase Auth MFA) ──
+// Anyone who has set up an authenticator app is asked for a code after
+// their password, and again when a saved session is reopened at the
+// lower assurance level. Returns false if they cancel or fail 5 times.
+async function requireMfaIfEnrolled() {
+  try {
+    if (!sb.auth.mfa) return true;
+    const { data, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error || !data || data.nextLevel !== 'aal2' || data.currentLevel === 'aal2') return true;
+    const { data: f } = await sb.auth.mfa.listFactors();
+    const factor = ((f && f.totp) || []).find(x => x.status === 'verified');
+    if (!factor) return true;
+    for (let tries = 0; tries < 5; tries++) {
+      const code = await themedPrompt('Enter the 6-digit code from your authenticator app.',
+        { title: 'Two-step sign-in', inputMode: 'numeric', placeholder: '123456', okText: 'Verify' });
+      if (code === null) return false;
+      const { error: vErr } = await sb.auth.mfa.challengeAndVerify({ factorId: factor.id, code: code.replace(/\s/g, '') });
+      if (!vErr) return true;
+      await themedAlert('That code didn\'t work. Codes change every 30 seconds; try the current one.', { title: 'Two-step sign-in' });
+    }
+  } catch(e) { console.warn('MFA check:', e.message); return true; }
+  return false;
+}
+
+async function renderMfaCard() {
+  const el = document.getElementById('mfaCardBody');
+  if (!el) return;
+  try {
+    const { data, error } = await sb.auth.mfa.listFactors();
+    if (error) throw error;
+    const factor = (data.totp || []).find(x => x.status === 'verified');
+    el.innerHTML = factor
+      ? `<span style="color:var(--status-available);font-weight:600;">✓ On</span><span>since ${escHtml(new Date(factor.created_at || Date.now()).toLocaleDateString('en-US',{timeZone:'America/Los_Angeles'}))}</span>
+         <button class="btn-secondary" style="font-size:14px;color:var(--status-active);" onclick="turnOffMfa(${jsArg(factor.id)})">Turn off</button>`
+      : `<span style="color:var(--status-reserved);font-weight:600;">Off</span>
+         <button class="btn-primary" style="font-size:14px;" onclick="startMfaSetup()">Set up two-step sign-in</button>`;
+  } catch(e) {
+    el.textContent = 'Two-step sign-in isn\'t available: ' + (e.message || e) + '. In Supabase, check Authentication → Multi-Factor → TOTP is enabled.';
+  }
+}
+
+async function startMfaSetup() {
+  try {
+    // Clear out any half-finished setup from an earlier attempt first.
+    const { data: list } = await sb.auth.mfa.listFactors();
+    for (const f of ((list && list.all) || []).filter(x => x.status !== 'verified')) {
+      await sb.auth.mfa.unenroll({ factorId: f.id });
+    }
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'WARDEN ' + new Date().toISOString().slice(0, 10) });
+    if (error) { themedAlert('Could not start setup: ' + error.message); return; }
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.id = 'mfaSetupOverlay';
+    overlay.style.zIndex = '19000';
+    overlay.innerHTML = `<div class="modal" style="max-width:420px;" role="dialog" aria-modal="true" aria-labelledby="mfaSetupTitle">
+      <div class="modal-header"><div class="modal-title" id="mfaSetupTitle">Set up two-step sign-in</div>
+        <button class="modal-close" aria-label="Close" onclick="cancelMfaSetup(${jsArg(data.id)})">✕</button></div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:14px;color:var(--text-secondary);line-height:1.6;">
+        <div>1. In your authenticator app, add an account and scan this code.</div>
+        <img src="${escHtml(data.totp.qr_code)}" alt="QR code for your authenticator app" style="width:200px;height:200px;background:#fff;border-radius:6px;padding:8px;align-self:center;">
+        <div style="font-size:12px;color:var(--text-dim);">Can't scan? Enter this key instead: <code style="user-select:all;word-break:break-all;">${escHtml(data.totp.secret)}</code></div>
+        <label class="form-label" for="mfaSetupCode">2. Enter the 6-digit code it shows</label>
+        <input class="form-input" id="mfaSetupCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" style="font-family:var(--font-data);font-size:18px;letter-spacing:0.2em;"
+               onkeydown="if(event.key==='Enter')finishMfaSetup(${jsArg(data.id)})">
+        <div id="mfaSetupError" style="color:var(--status-active);min-height:18px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="cancelMfaSetup(${jsArg(data.id)})">Cancel</button>
+        <button class="btn-primary" onclick="finishMfaSetup(${jsArg(data.id)})">Turn on</button>
+      </div></div>`;
+    document.body.appendChild(overlay);
+    setTimeout(() => document.getElementById('mfaSetupCode')?.focus(), 50);
+  } catch(e) { themedAlert('Could not start setup: ' + e.message); }
+}
+
+async function finishMfaSetup(factorId) {
+  const code = (document.getElementById('mfaSetupCode')?.value || '').replace(/\s/g, '');
+  const errEl = document.getElementById('mfaSetupError');
+  if (!/^\d{6}$/.test(code)) { if (errEl) errEl.textContent = 'Enter the 6 digits from the app.'; return; }
+  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+  if (error) { if (errEl) errEl.textContent = 'That code didn\'t work. Try the current one.'; return; }
+  document.getElementById('mfaSetupOverlay')?.remove();
+  logEvent('auth', 'Two-Step Sign-In On', `${currentUser?.name || 'User'} turned on two-step sign-in`);
+  pushNotification('available', '🔐 Two-step sign-in is on for your account');
+  renderMfaCard();
+}
+
+async function cancelMfaSetup(factorId) {
+  document.getElementById('mfaSetupOverlay')?.remove();
+  try { await sb.auth.mfa.unenroll({ factorId }); } catch(e) {}
+}
+
+async function turnOffMfa(factorId) {
+  if (!(await themedConfirm('Turn off two-step sign-in for your account? You will only need your password to sign in.', { confirmText: 'Turn off' }))) return;
+  // Supabase only allows removing a factor from a fully verified session.
+  if (!(await requireMfaIfEnrolled())) return;
+  const { error } = await sb.auth.mfa.unenroll({ factorId });
+  if (error) { themedAlert('Could not turn it off: ' + error.message); return; }
+  logEvent('auth', 'Two-Step Sign-In Off', `${currentUser?.name || 'User'} turned off two-step sign-in`);
+  renderMfaCard();
+}
+
+// Admins without two-step sign-in get a gentle reminder, at most once a week.
+async function maybeNudgeAdminMfa() {
+  if (!currentUser || currentUser.role !== 'admin' || !sb.auth.mfa) return;
+  try {
+    const key = 'warden_mfa_nudge_' + currentUser.id;
+    const last = Number(localStorage.getItem(key) || 0);
+    if (Date.now() - last < 7 * 86400000) return;
+    const { data } = await sb.auth.mfa.listFactors();
+    if ((data?.totp || []).some(x => x.status === 'verified')) return;
+    localStorage.setItem(key, String(Date.now()));
+    pushNotification('reserved', '🔐 Protect your admin account: turn on two-step sign-in in Admin → System.');
+  } catch(e) {}
+}
+
 // ── SIGN IN ──
 async function doLogin() {
   const email = document.getElementById('loginUser').value.trim().toLowerCase();
@@ -10442,6 +10567,13 @@ async function doLogin() {
     errEl.textContent = '⚠ Invalid email or password.';
     document.getElementById('loginPass').value = '';
     document.getElementById('loginPass').focus();
+    return;
+  }
+  if (!(await requireMfaIfEnrolled())) {
+    await sb.auth.signOut();
+    errEl.classList.add('visible');
+    errEl.textContent = '⚠ Two-step sign-in was not completed.';
+    document.getElementById('loginPass').value = '';
     return;
   }
 
@@ -10795,6 +10927,7 @@ async function checkExistingSession() {
   // in read-only offline mode with the data this device last loaded.
   if (!session && !navigator.onLine) session = readStoredSessionForOffline();
   if (!session) return false;
+  if (navigator.onLine && !(await requireMfaIfEnrolled())) { await sb.auth.signOut(); return false; }
 
   const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).single();
   if (!profile || profile.active === false) {
@@ -15384,6 +15517,7 @@ async function renderAdminSystem() {
   await renderAdminNotices();
   // Pre-populate viewer config form
   loadViewerConfigUI();
+  renderMfaCard();
 
   // Notification summary
   const notifEl = document.getElementById('adminNotifSummary');
@@ -18345,8 +18479,28 @@ function _scheduledChannelUpdate(ch, fromStatus, patch, onChanged) {
     });
 }
 
+// When the server-side job (supabase/migrations/002) is running it
+// writes a heartbeat to warden_server_jobs every minute; while that
+// heartbeat is fresh, open copies of the app leave the channel changes
+// and "Expired" log entries to the server and only show local notices.
+// Without that table, the error is ignored and the app does the work itself.
+let _serverSchedulerLastRun = 0;
+let _serverSchedulerCheckedAt = 0;
+async function refreshServerSchedulerHeartbeat() {
+  _serverSchedulerCheckedAt = Date.now();
+  try {
+    const { data, error } = await sb.from('warden_server_jobs').select('last_run').eq('name', 'reservations').maybeSingle();
+    if (!error && data && data.last_run) _serverSchedulerLastRun = new Date(data.last_run).getTime();
+  } catch(e) { /* table not created yet: keep doing the work here */ }
+}
+function serverSchedulerActive() {
+  return Date.now() - _serverSchedulerLastRun < 3 * 60 * 1000;
+}
+
 function applyScheduledReservations() {
   const now = Date.now();
+  if (now - _serverSchedulerCheckedAt > 60 * 1000) refreshServerSchedulerHeartbeat();
+  const serverDoesWrites = serverSchedulerActive();
 
   if (!_expirySeeded && reservations.length) {
     reservations.forEach(r => {
@@ -18367,7 +18521,7 @@ function applyScheduledReservations() {
       if (!ch) return;
 
       // ── Activation: reservation window just started, channel was sitting Available ──
-      if (start <= now && end > now && ch.status === 'available') {
+      if (!serverDoesWrites && start <= now && end > now && ch.status === 'available') {
         _scheduledChannelUpdate(ch, 'available',
           { status: 'reserved', active_for: r.title, agency: r.agency || ch.agency },
           () => {
@@ -18382,7 +18536,7 @@ function applyScheduledReservations() {
       // ── In Use: reservation window is currently underway and the channel was
       //    pre-planned (Reserved) for THIS reservation — flip it to In Use.
       //    A channel reserved for something else is left alone. ──
-      if (start <= now && end > now && ch.status === 'reserved'
+      if (!serverDoesWrites && start <= now && end > now && ch.status === 'reserved'
           && (!ch.activeFor || ch.activeFor === r.title)) {
         _scheduledChannelUpdate(ch, 'reserved',
           { status: 'active', active_for: r.title, agency: r.agency || ch.agency },
@@ -18397,7 +18551,7 @@ function applyScheduledReservations() {
 
       // ── Expiry: reservation window just ended, flag it once ──
       if (announceExpiry) {
-        logEvent('reservation', 'Expired',
+        if (!serverDoesWrites) logEvent('reservation', 'Expired',
           `"${r.title}" window ended — ${ch.designator} may need release`,
           { channel: ch.designator, requestor: r.requestor, agency: r.agency, end: r.end });
         pushNotification('available', `⏱ Reservation ended: ${ch.designator} — ${r.title}`);
@@ -19400,16 +19554,36 @@ function dismissLowAvailBanner() {
 // VIEWER (GUEST) LOGIN
 // Signs in as a pre-configured viewer account — no user-visible credentials.
 // Admins configure this once in Admin → System → View-Only Access.
-// Credentials stored in localStorage on the admin's device; the viewer
-// account itself is a real Supabase auth user with role=viewer.
+// With supabase/migrations/003 run, the login is kept in the database
+// (viewer_login, reached only through RPCs) so it works on every device,
+// and database rules keep accounts with the viewer role read-only.
+// Before that migration, it falls back to this device's localStorage.
 // ─────────────────────────────────────────────
 const VIEWER_CREDS_KEY = 'warden_viewer_creds';
 
-function getViewerCreds() {
+function getLocalViewerCreds() {
   try {
     const raw = localStorage.getItem(VIEWER_CREDS_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch(e) { return null; }
+}
+// PostgREST answers PGRST202 / 404 when an RPC doesn't exist yet.
+function rpcMissing(error) {
+  return !!error && (error.code === 'PGRST202' || error.code === '42883' || /could not find the function|does not exist/i.test(error.message || ''));
+}
+let viewerLoginInDatabase = null; // null = unknown, true/false once checked
+async function getViewerCreds() {
+  try {
+    const { data, error } = await sb.rpc('get_viewer_login');
+    if (!error) {
+      viewerLoginInDatabase = true;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && row.email && row.password) return { email: row.email, pass: row.password };
+      return getLocalViewerCreds(); // nothing shared yet: an older device-only setup still works
+    }
+    if (rpcMissing(error)) viewerLoginInDatabase = false;
+  } catch(e) { /* offline or not set up: fall through */ }
+  return getLocalViewerCreds();
 }
 
 async function doViewerLogin() {
@@ -19417,8 +19591,10 @@ async function doViewerLogin() {
   const errEl = document.getElementById('viewerLoginError');
   if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
 
-  const creds = getViewerCreds();
+  if (btn) { btn.textContent = '⏳ Signing in…'; btn.disabled = true; }
+  const creds = await getViewerCreds();
   if (!creds?.email || !creds?.pass) {
+    if (btn) { btn.textContent = '👁 Continue as Viewer'; btn.disabled = false; }
     if (errEl) {
       errEl.textContent = '⚠ Viewer access is not configured for this agency. Contact your admin.';
       errEl.style.display = 'block';
@@ -19486,28 +19662,39 @@ async function doViewerLogin() {
 }
 
 // ── Admin: save/test/clear viewer credentials ──
-function saveViewerAccountConfig() {
+async function saveViewerAccountConfig() {
   const email = document.getElementById('viewerAcctEmail')?.value.trim();
   const pass  = document.getElementById('viewerAcctPass')?.value;
   const status = document.getElementById('viewerConfigStatus');
-  if (!email || !pass) {
-    if (status) { status.textContent = '⚠ Both email and password are required.'; status.style.color='var(--status-active)'; }
-    return;
-  }
+  const setStatus = (t, c) => { if (status) { status.textContent = t; status.style.color = c; } };
+  if (!email || !pass) { setStatus('⚠ Both email and password are required.', 'var(--status-active)'); return; }
+  const passEl = document.getElementById('viewerAcctPass');
+  try {
+    const { error } = await sb.rpc('set_viewer_login', { p_email: email, p_password: pass });
+    if (!error) {
+      viewerLoginInDatabase = true;
+      try { localStorage.removeItem(VIEWER_CREDS_KEY); } catch(e) {} // the shared copy replaces any device-only one
+      setStatus('✓ Saved for every device', 'var(--status-available)');
+      if (passEl) passEl.value = '';
+      logEvent('admin', 'Viewer Login Updated', `Viewer account set to ${email}`);
+      return;
+    }
+    if (!rpcMissing(error)) { setStatus('⚠ ' + error.message, 'var(--status-active)'); return; }
+  } catch(e) { /* fall back below */ }
+  // Database step 3 not run yet: keep the old device-only behavior.
   try {
     localStorage.setItem(VIEWER_CREDS_KEY, JSON.stringify({ email, pass }));
-    if (status) { status.textContent = '✓ Saved to this device'; status.style.color='var(--status-available)'; }
-    // Clear password field for security
-    const passEl = document.getElementById('viewerAcctPass');
+    setStatus('✓ Saved to this device only (the database step for shared viewer access hasn\'t been run)', 'var(--status-reserved)');
     if (passEl) passEl.value = '';
-  } catch(e) {
-    if (status) { status.textContent = '⚠ Could not save.'; status.style.color='var(--status-active)'; }
-  }
+  } catch(e) { setStatus('⚠ Could not save.', 'var(--status-active)'); }
 }
 
 async function testViewerLogin() {
   const status = document.getElementById('viewerConfigStatus');
-  const creds = getViewerCreds();
+  // Test what's typed in the form if there is a password there, else the saved login.
+  const typedEmail = document.getElementById('viewerAcctEmail')?.value.trim();
+  const typedPass  = document.getElementById('viewerAcctPass')?.value;
+  const creds = (typedEmail && typedPass) ? { email: typedEmail, pass: typedPass } : await getViewerCreds();
   if (!creds?.email) {
     if (status) { status.textContent = '⚠ No credentials saved yet.'; status.style.color='var(--status-active)'; }
     return;
@@ -19530,7 +19717,11 @@ async function testViewerLogin() {
 }
 
 async function clearViewerAccountConfig() {
-  if (!(await themedConfirm('Remove the viewer account configuration from this device?'))) return;
+  if (!(await themedConfirm('Remove the viewer login? "Continue as Viewer" will stop working until it is set again.'))) return;
+  try {
+    const { error } = await sb.rpc('clear_viewer_login');
+    if (error && !rpcMissing(error)) { themedAlert('Could not clear: ' + error.message); return; }
+  } catch(e) {}
   localStorage.removeItem(VIEWER_CREDS_KEY);
   const emailEl = document.getElementById('viewerAcctEmail');
   const passEl  = document.getElementById('viewerAcctPass');
@@ -19541,13 +19732,22 @@ async function clearViewerAccountConfig() {
 }
 
 // Pre-populate the config form when the System tab opens
-function loadViewerConfigUI() {
-  const creds = getViewerCreds();
+async function loadViewerConfigUI() {
   const emailEl = document.getElementById('viewerAcctEmail');
   const status  = document.getElementById('viewerConfigStatus');
-  if (emailEl && creds?.email) {
-    emailEl.value = creds.email;
-    if (status) { status.textContent = '✓ Configured'; status.style.color='var(--status-available)'; }
+  let email = null, shared = false;
+  try {
+    const { data, error } = await sb.rpc('viewer_login_configured');
+    const row = !error && (Array.isArray(data) ? data[0] : data);
+    if (row && row.email) { email = row.email; shared = true; }
+  } catch(e) {}
+  if (!email) email = getLocalViewerCreds()?.email || null;
+  if (emailEl && email) {
+    emailEl.value = email;
+    if (status) {
+      status.textContent = shared ? '✓ Configured for every device' : '✓ Configured on this device only';
+      status.style.color = shared ? 'var(--status-available)' : 'var(--status-reserved)';
+    }
   }
 }
 
@@ -25596,6 +25796,7 @@ async function postLoginRouter() {
     maybeAutoOpenLastModule();
     updateIcrBadge();
     checkPendingRequestsPopup();
+    maybeNudgeAdminMfa();
   }
 }
 
